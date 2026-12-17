@@ -14,6 +14,7 @@ import functools
 import json
 import shutil
 import tempfile
+import traceback
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
@@ -25,6 +26,7 @@ from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field, ValidationError
 
 from . import __version__
+from .boxes import SPACE, Frame
 from .cadfile import TEMP_PREFIX, open_file, to_dwg
 from .cadtools import register as register_cad
 from .config import BridgeConfig, load_config
@@ -33,7 +35,7 @@ from .dxf import DxfPlanError, load_drawing, read_plan
 from .dxfwrite import build_doc, write_plan
 from .errors import NOT_RESPONDING, BridgeError, Busy, NotResponding, Unreachable, describe
 from .extras import check_region, in_region, underlay_segments
-from .feedback import Box, Pieces, register
+from .feedback import Pieces, register
 from .infer import UNIT_MM, InferError, InferOptions, LayerRoles
 from .instances import list_instances, others_announced, pick
 from .levels import read_levels
@@ -65,7 +67,7 @@ from .models import (
 from .preview import PreviewError, render, save
 from .repair import MAX_REPAIRS, merge_through, repair_overlap
 from .revit_plan import HORIZUN_SCHEMA_VERSION, RevitStorey, plan_to_revit
-from .rubyrun import compact, keep_alive, shape
+from .rubyrun import compact, keep_alive, shape, spill
 from .skpversion import SkpVersionError, convert, target_build
 from .stack import align_offset, centres
 from .toolbox import SHOWN, ShortListServer
@@ -116,8 +118,21 @@ def exact_errors(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[A
             return await fn(*args, **kwargs)
         except ToolError as exc:
             return CallToolResult(content=[TextContent(type="text", text=str(exc))], is_error=True)
+        except Exception as exc:
+            return CallToolResult(content=[TextContent(type="text", text=broken(fn.__name__, exc))], is_error=True)
 
     return wrapper
+
+
+def broken(tool: str, exc: Exception) -> str:
+    """What the agent reads when Plomada itself fails: that it is a fault of the tool, what to do, and where the
+    details are; never the bare Python error."""
+    where = spill("".join(traceback.format_exception(exc)), f"error_{tool}")
+    return (
+        f"{tool} failed inside Plomada: a fault of the tool, not a refusal of what you asked. Check that the arguments "
+        "have the documented shape and try once more in another way; if it changes the model, look at it before "
+        f"repeating. Details for a bug report: {where}"
+    )
 
 
 Mm = float
@@ -1510,7 +1525,7 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
             ),
         ] = None,
         fit: Annotated[
-            Pieces | Box | None, Field(description="what fills the frame: pieces or a box in mm; default the building")
+            Frame, Field(description=f"what fills the frame: pieces, or a box {SPACE} in mm; default the building")
         ] = None,
         hide: Annotated[Pieces | None, Field(description="pieces or tag:Name left out of the drawings")] = None,
     ) -> dict[str, Any]:
@@ -1665,7 +1680,8 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
         Answers: result (the last value or `return value`, as JSON; lengths and points in mm), output (puts, warn),
         changes (created, replaced, modified, deleted: name, tag, box in mm, faces, solid; scenes, tags, materials;
         warnings about open solids, loose geometry, duplicates, hidden tags; an edit that keeps both the box and the
-        number of entities is not seen), files_written and undo. Modules and constants stay for later runs;
+        number of entities is not seen), files_written and undo (the steps the run left: 1, or 0 when it changed
+        nothing). Modules and constants stay for later runs;
         variables and methods do not. An error answers with class, message, file, line, excerpt, backtrace and what
         was printed, and the model goes back to how it was (files already written stay).
         Refused when called, because they hang or close SketchUp: dialogs (UI.messagebox...), Model#save (use

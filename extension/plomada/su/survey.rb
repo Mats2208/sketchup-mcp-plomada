@@ -14,7 +14,9 @@ module Plomada
       CHECKS = %w[open_solids empty duplicates overlaps floating hidden origin loose far tiny].freeze
       TOUCH_MM = 5.0         # pieces this close touch
       DEEP_MM = 10.0         # pieces this deep in each other overlap
+      NEARLY_MM = 50.0       # a piece this close to what would hold it is held by what nobody draws (a handle's pins, casters)
       GROUND_MM = 300.0      # a piece this near the lowest level stands on the ground
+      SMALL_MM = 800.0       # a handle, a switch, a bracket
       OBJECT_MM = 5000.0     # a group larger than this is a storey or a lot, not an object
       FAR_FACTOR = 20.0      # times the size of the rest
       TINY_MM = 1.0
@@ -91,7 +93,7 @@ module Plomada
 
       def summary(model, nodes, params)
         top = nodes.select { |n| n.level.zero? }
-        tags = nodes.select { |n| n.faces.positive? }.group_by { |n| worn(n.piece) }
+        tags = nodes.select { |n| n.faces.positive? }.group_by { |n| Pick.worn(n.piece) }
         out = { 'pieces' => top.size, 'pieces_at_all_depths' => nodes.size, 'faces' => nodes.sum(&:faces),
                 'box_mm' => box_mm(Pick.union(top.map(&:box))) }
         off = model.layers.to_h { |l| [l.name, !Pick.tag_on?(l)] }
@@ -107,12 +109,6 @@ module Plomada
         empty = model.layers.map(&:name) - out['tags'].map { |t| t['tag'] }
         out['tags_without_pieces'] = empty unless empty.empty?
         out.merge('materials' => model.materials.size, 'scenes' => model.pages.map(&:name), 'title' => model.title)
-      end
-
-      # The tag that rules a piece: its own, or the nearest one around it when it has none.
-      def worn(piece)
-        own = piece.chain.reverse.find { |e| !%w[Layer0 Untagged].include?(e.layer.name) }
-        own ? own.layer.name : piece.tag
       end
 
       # Rows of the pieces down to +depth+ levels; siblings of one name and tag share a row.
@@ -179,7 +175,8 @@ module Plomada
         def list(checks)
           out = checks.filter_map do |kind|
             rows = send(kind)
-            note = @notes.pop
+            note = @notes.empty? ? nil : @notes.join('; ')
+            @notes.clear
             next if rows.empty? && note.nil?
 
             row = { 'kind' => kind, 'count' => rows.size, 'what' => SAY[kind], 'where' => rows.first(ROWS_KEPT) }
@@ -192,6 +189,7 @@ module Plomada
 
         private
 
+        def label(n) = Pick.label(n.piece, n.box)
         def r(v) = Survey.r(v)
         def middle(b) = (0..2).map { |i| r((b[i] + b[i + 3]) / 2) }
 
@@ -206,7 +204,7 @@ module Plomada
             parts = { 1 => 'open edges', 3 => 'edges shared by 3 or more faces', 0 => 'edges without a face' }
                     .filter_map { |k, text| "#{kinds[k].size} #{text}" if kinds[k] } + inner
             first = (kinds[1] || kinds[3] || kinds[0])&.first
-            row = { 'piece' => n.piece.path, 'say' => parts.join(', ') }
+            row = { 'piece' => label(n), 'say' => parts.join(', ') }
             row['copies'] = list.size if list.size > 1
             row['at'] = SU.to_mm(first.start.position.transform(n.piece.tr)).map { |v| r(v) } if first
             row
@@ -221,14 +219,14 @@ module Plomada
 
         def empty
           @nodes.select { |n| n.faces.zero? && n.groups.zero? && n.piece.defn.entities.length.zero? }
-                .map { |n| { 'piece' => n.piece.path, 'say' => "tag #{n.piece.tag}" } }
+                .map { |n| { 'piece' => label(n), 'say' => "tag #{n.piece.tag}" } }
         end
 
         def duplicates
           groups = @leaves.group_by { |n| [n.faces, n.box.map { |v| (v * 2).round }] }.values.select { |l| l.size > 1 }
           groups.map do |list|
             @twins = (@twins || {}).merge(list.to_h { |n| [n.piece.chain.map(&:entityID), true] })
-            { 'piece' => list[0].piece.path, 'say' => "#{list.size} in the same place: #{list.drop(1).map { |n| n.piece.path }.uniq.first(3).join(', ')}",
+            { 'piece' => label(list[0]), 'say' => "#{list.size} in the same place: #{list.drop(1).map { |n| n.piece.path }.uniq.first(3).join(', ')}",
               'at' => middle(list[0].box) }
           end
         end
@@ -256,7 +254,7 @@ module Plomada
             row = found[key] ||= { volume: 0.0, depth: 0.0, count: 0 }
             row[:count] += 1
             row[:volume] += hit[:volume_mm3]
-            row.merge!(depth: hit[:depth], at: hit[:at], pair: [a.piece.path, b.piece.path]) if hit[:depth] > row[:depth]
+            row.merge!(depth: hit[:depth], at: hit[:at], pair: [label(a), label(b)]) if hit[:depth] > row[:depth]
           end
           @notes << "looked at the #{seen} largest of #{pairs.size} pairs of boxes that cross (time limit); use what or inside to look closer" if seen < pairs.size
           found.values.sort_by { |f| -f[:volume] }.map do |f|
@@ -303,8 +301,33 @@ module Plomada
           main = groups.max_by { |g| Pick.union(g.map { |i| @leaves[i].box }).then { |b| (b[3] - b[0]) * (b[4] - b[1]) * ((b[5] - b[2]) + 1) } }
           foot = main.map { |i| @leaves[i].box[2] }.min
           resting = main.filter_map { |i| object(@leaves[i]) }.to_h { |o| [o, true] }
-          rest = (groups - [main]).reject { |g| g.any? { |i| resting[object(@leaves[i])] } }
-          rest.filter_map { |g| afloat(g, foot) }.sort_by { |row| -row[:gap] }.map { |row| row[:row] }
+          resting.delete(nil)
+          held = ->(g) { g.any? { |i| resting[object(@leaves[i])] } }
+          found = (groups - [main]).reject(&held).filter_map do |g|
+            row = afloat(g, foot)
+            g.each { |i| resting[object(@leaves[i])] = true if object(@leaves[i]) } unless row
+            row && row.merge(group: g, object: object(@leaves[g[0]]))
+          end
+          # an object is in the air as a whole or not at all: its loose parts (a back, a string) follow the part that rests
+          whole = found.reject { |f| held.call(f[:group]) }.group_by { |f| f[:object] || f[:group] }.values.map { |l| l.min_by { |f| f[:gap] } }
+          air = found.flat_map { |f| f[:group] }.to_h { |i| [i, true] }
+          near, far = whole.partition { |f| f[:gap] <= NEARLY_MM || beside?(f[:group], air) }
+          unless near.empty?
+            names = near.map { |f| Pick.holder(@leaves[f[:group][0]].piece) }.tally.map { |n, c| c > 1 ? "#{n} x#{c}" : n }
+            @notes << "#{near.size} more hang within #{NEARLY_MM.round} mm of what would hold them (handles, casters, feet), not listed here: in " \
+                      "#{names.first(12).join(', ')}#{" and #{names.size - 12} more" if names.size > 12}"
+          end
+          far.sort_by { |f| -f[:gap] }.map { |f| f[:row] }
+        end
+
+        # A small piece close to the side of one that is not in the air itself.
+        def beside?(group, air)
+          b = Pick.union(group.map { |i| @leaves[i].box })
+          return false if (0..2).any? { |i| b[i + 3] - b[i] > SMALL_MM }
+
+          @leaves.each_with_index.any? do |o, i|
+            !air[i] && Geometry.boxes_touch?(o.box, b, NEARLY_MM) && sides(o).any? { |f| Geometry.boxes_touch?(f, b, NEARLY_MM) }
+          end
         end
 
         # The object a piece is a part of: the group around it, when that is no larger than one.
@@ -345,7 +368,7 @@ module Plomada
           return nil if drop && drop[0] <= TOUCH_MM
           return nil if within?(low, group)
 
-          names = group.map { |i| home(@leaves[i]) }.uniq
+          names = group.map { |i| object(@leaves[i]) ? home(@leaves[i]) : label(@leaves[i]) }.uniq
           say = drop ? "#{r(drop[0])} mm over #{drop[1]}" : 'nothing under it'
           { gap: drop ? drop[0] : 1e9, row: { 'piece' => names.first(3).join(', '), 'say' => say, 'at' => [r(c[0]), r(c[1]), r(b[2])] } }
         end
@@ -417,7 +440,7 @@ module Plomada
         end
 
         def tiny
-          @leaves.select { |n| (0..2).all? { |i| n.box[i + 3] - n.box[i] < TINY_MM } }.map { |n| { 'piece' => n.piece.path, 'say' => 'smaller than 1 mm', 'at' => middle(n.box) } }
+          @leaves.select { |n| (0..2).all? { |i| n.box[i + 3] - n.box[i] < TINY_MM } }.map { |n| { 'piece' => label(n), 'say' => 'smaller than 1 mm', 'at' => middle(n.box) } }
         end
       end
     end

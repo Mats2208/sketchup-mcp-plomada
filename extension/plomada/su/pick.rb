@@ -19,6 +19,7 @@ module Plomada
       end
 
       MAX_PIECES = 60_000
+      UNNAMED = '(unnamed group)'
 
       module_function
 
@@ -27,7 +28,30 @@ module Plomada
       def title(e)
         return e.name unless e.name.empty?
 
-        e.is_a?(Sketchup::Group) ? '(unnamed group)' : e.definition.name
+        e.is_a?(Sketchup::Group) ? UNNAMED : e.definition.name
+      end
+
+      # How an observation calls a piece: its path, and for one without a name, its container, id and size, so it can be
+      # told from its twins and picked ("id:123").
+      def label(piece, box = nil)
+        named = piece.names.rindex { |n| n != UNNAMED }
+        return piece.path if named == piece.names.size - 1
+
+        inside = named ? " in #{piece.names[0..named].join('/')}" : ''
+        size = box && " (#{(0..2).map { |i| (box[i + 3] - box[i]).round }.join(' x ')} mm)"
+        "unnamed group id:#{piece.entity.persistent_id}#{inside}#{size}"
+      end
+
+      # The path down to the last name around a piece, itself left out when it is a part of something.
+      def holder(piece)
+        around = piece.names[0..-2].reverse.drop_while { |n| n == UNNAMED }.reverse
+        around.empty? ? piece.path : around.join('/')
+      end
+
+      # The tag that rules a piece: its own, or the nearest one around it when it has none.
+      def worn(piece)
+        own = piece.chain.reverse.find { |e| !%w[Layer0 Untagged].include?(e.layer.name) }
+        own ? own.layer.name : piece.tag
       end
 
       def visible?(e) = !e.hidden? && tag_on?(e.layer)

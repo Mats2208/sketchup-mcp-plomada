@@ -101,7 +101,7 @@ def test_long_output_and_values_go_to_a_file(tmp_path, monkeypatch):
     text = "inicio\n" + "x" * 50_000 + "\nfinal"
     out = rubyrun.shape({"result": ["y" * 40_000], "output": text, "result_type": "inspect"})
     assert out["output"].startswith("inicio") and out["output"].endswith("final")
-    assert len(out["output"]) < 7_000 and len(out["result"]) < 13_000 and out["result_type"] == "inspect"
+    assert len(out["output"]) < 13_000 and len(out["result"]) < 13_000 and out["result_type"] == "inspect"
     files = {f.name.rsplit("_", 1)[1]: f for f in tmp_path.glob("plomada_ruby_*.txt")}
     assert files["output.txt"].read_text(encoding="utf-8") == text
     assert str(files["output.txt"]) in out["output"]

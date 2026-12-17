@@ -74,15 +74,15 @@ module Plomada
           @memo = {}
         end
 
-        def call(item, world) = visit(item.entity, world)
+        def call(item, world) = visit(item.entity, world, nil)
 
         private
 
-        def visit(inst, world)
+        def visit(inst, world, within)
           defn = inst.definition
           return @memo[defn.entityID].merge(open: [], empty: []) if @memo.key?(defn.entityID)
 
-          name = title(inst, defn)
+          name = title(inst, defn, within)
           out = { faces: 0, inside: 0, open: [], empty: [], partial: false, solid: nil }
           size = defn.entities.length
           if size > @left || Clock.now_ms > @until
@@ -96,7 +96,7 @@ module Plomada
             when Sketchup::Face then out[:faces] += 1
             when Sketchup::Edge then edges << e
             when Sketchup::Group, Sketchup::ComponentInstance
-              sub = visit(e, world && Changes.multiply(world, inst.transformation.to_a))
+              sub = visit(e, world && Changes.multiply(world, inst.transformation.to_a), name)
               out[:faces] += sub[:faces]
               out[:inside] += 1 + sub[:inside]
               out[:open].concat(sub[:open])
@@ -112,10 +112,13 @@ module Plomada
           @memo[defn.entityID] = out
         end
 
-        def title(inst, defn)
+        # Without a name of its own, a group goes by the one it is in.
+        def title(inst, defn, within)
           return inst.name unless inst.name.empty?
+          return defn.name unless defn.group?
+          return '(unnamed group)' unless within
 
-          defn.group? ? '(unnamed group)' : defn.name
+          within.start_with?('unnamed group in ') ? within : "unnamed group in #{within}"
         end
 
         # A single sheet (a lawn, a pavement, a pane) is not a broken solid.

@@ -29,10 +29,10 @@ from . import cadread_measure as ms
 from .cadread_image import draw_view, matches, save
 from .cadread_index import CadReadError
 from .cadread_query import run_query
-from .cadread_sheet import DOOR_RADIUS_MM, Sheet, View, layer_role, num, one_line, pt, text_kind
+from .cadread_sheet import DOOR_RADIUS_MM, Sheet, View, clip, layer_role, num, one_line, pt, text_kind
 from .levels import parse_level
 
-FUNCTIONS = ("overview", "image", "query", "measure", "hypotheses")
+FUNCTIONS = ("overview", "image", "query", "measure", "hypotheses", "lines")
 Box = list[float] | tuple[float, float, float, float]
 BLOCKS_MAX = 30
 GUESS_VERSION = 2  # raise it when hypotheses answers differently: stored ones are then ignored
@@ -251,14 +251,16 @@ def query(
     hidden: bool = False,
     limit: int = 80,
     offset: int = 0,
+    detail: bool = False,
     units: str = "auto",
 ) -> dict[str, Any]:
     """The entities that pass every filter, grouped by layer, type and block, longest first (texts top to bottom),
     with their geometry in mm. box keeps what really enters it; text ignores case and accents and looks inside
-    blocks; inside=True opens blocks and dimensions into their pieces; hidden=True includes layers that are off.
+    blocks; inside=True opens blocks and dimensions into their pieces; hidden=True includes layers that are off;
+    detail=True writes the outlines of fills and long polylines whole. Blocks say their rotation and mirror.
     next_offset asks for the next page."""
     view = Sheet(path, units).view(zone, box)
-    return run_query(view, layers, types, blocks, text, ids, inside, hidden, limit, offset)
+    return run_query(view, layers, types, blocks, text, ids, inside, hidden, limit, offset, detail)
 
 
 def measure(
@@ -305,6 +307,47 @@ def measure(
     if len(out) == 1:
         raise CadReadError("nothing to measure: pass points, cut, at, rooms, ids, spacing or dimensions")
     return out
+
+
+# --- lines ----------------------------------------------------------------------------------
+
+
+def lines(
+    path: str, zone: str | None = None, box: Box | None = None, layers: list[str] | None = None, units: str = "auto"
+) -> dict[str, Any]:
+    """The linework of a zone as plain segments {layer: [[x0, y0, x1, y1], ...]} in its local mm, arcs divided, for
+    compare. Layers that are off are left out unless named in layers; those not named still come, in ``others``."""
+    sheet = Sheet(path, units)
+    view = sheet.view(zone, box)
+    if view.zone is None and len(sheet.zones) > 1 and box is None:
+        names = ", ".join(f"{z['id']} {z['title'] or z['kind']}" for z in sheet.zones[:12])
+        raise CadReadError(f"the sheet holds {len(sheet.zones)} drawings: pass the zone to compare with ({names})")
+    chosen: dict[str, list[list[float]]] = defaultdict(list)
+    others: dict[str, list[list[float]]] = defaultdict(list)
+    off = []
+    for n in view.members(hidden=layers is not None):
+        seen = sheet.shown(sheet.ents[n])
+        for p in view.prims(n):
+            if p[0] not in ("l", "a"):
+                continue
+            name = sheet.layer_name(p[1])
+            named = layers is not None and matches(name, layers)
+            if not seen and not named:
+                continue
+            if not seen:
+                off.append(name)
+            into = chosen if named or layers is None else others
+            for a, b in itertools.pairwise(ix.prim_points(p)):
+                cut = (a, b) if view.box is None else clip(a, b, view.box)
+                if cut and (cut[0][0] - cut[1][0]) ** 2 + (cut[0][1] - cut[1][1]) ** 2 > 1.0:
+                    into[name].append([round(v, 2) for q in cut for v in q])
+    return {
+        "frame": view.frame(),
+        "layers": chosen,
+        "others": others,
+        "roles": {name: layer_role(name) for name in {*chosen, *others}},
+        "layers_off": sorted(set(off)),
+    }
 
 
 # --- hypotheses ----------------------------------------------------------------------------
@@ -395,8 +438,10 @@ async def run(function: str, **arguments: Any) -> dict[str, Any]:
     if "error" in answer:
         if answer.get("kind") == "CadReadError":
             raise CadReadError(answer["error"])
-        raise RuntimeError(answer["error"])
+        broken = RuntimeError(answer["error"])
+        broken.add_note(answer.get("trace", ""))
+        raise broken
     return answer["result"]
 
 
-__all__ = ["FUNCTIONS", "CadReadError", "hypotheses", "image", "measure", "overview", "query", "run"]
+__all__ = ["FUNCTIONS", "CadReadError", "hypotheses", "image", "lines", "measure", "overview", "query", "run"]

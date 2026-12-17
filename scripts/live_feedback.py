@@ -100,7 +100,9 @@ ro = m.rendering_options
  m.layers.map { |l| [l.name, l.visible?] },
  m.entities.length, m.entities.grep(Sketchup::Group).map(&:hidden?), m.entities.active_section_plane.nil?,
  m.pages.selected_page&.name,
- m.options['PageOptions']['ShowTransition']]
+ m.options['PageOptions']['ShowTransition'],
+ %w[UseSunForAllShading Light Dark NorthAngle ShadowTime Latitude City].map { |k|
+   (v = m.shadow_info[k]).is_a?(Float) ? v.round(6) : v.to_s }]
 """
 
 Case = Callable[["Live"], Awaitable[Any]]
@@ -167,6 +169,40 @@ async def look_at_everything_and_leave_no_trace(s: Live) -> Any:
     return out["folder"]
 
 
+def light_of(out: dict[str, Any], n: int, box: tuple[float, float, float, float]) -> float:
+    """Mean grey of a part of an image, box in shares of its size."""
+    with Image.open(Path(out["folder"]) / out["images"][n]["file"]) as im:
+        w, h = im.size
+        part = im.convert("L").crop((int(box[0] * w), int(box[1] * h), int(box[2] * w), int(box[3] * h)))
+        return ImageStat.Stat(part).mean[0]
+
+
+@case
+async def look_has_readable_floors_and_shadows_when_asked(s: Live) -> Any:
+    await s.ruby("i = Sketchup.active_model.shadow_info\ni['DisplayShadows'] = true\ni['NorthAngle'] = 25\nnil")
+    before = await s.ruby(STATE)
+    room = {"eye": [400, 400, 1600], "target": [7000, 3000, 900]}
+    even = await s.call("look", views=[room, "aerial"], hide=["slab_1", "walls_1", "roof"])
+    check("shadows on" in even["shadows_in_model"], even)
+    floor = light_of(even, 0, (0.35, 0.85, 0.65, 0.98))
+    check(floor > 110, f"the floor is dark: {floor:.0f}")
+    lit = await s.call(
+        "look",
+        views=["aerial", {"from": "aerial", "name": "low", "light": {"from": "east", "height": 20}}],
+        light="sun",
+        hide=["slab_1", "walls_1", "roof"],
+    )
+    check("shadows_in_model" not in lit and "east, 20 degrees" in lit["images"][1]["light"], lit)
+    inside = (0.4, 0.4, 0.6, 0.6)
+    check(abs(light_of(lit, 0, inside) - light_of(even, 1, inside)) > 2, "light=sun changed nothing")
+    own = await s.call("look", views=["aerial"], light="model")
+    check(own["images"][0]["light"] == "shadows on", own)
+    after = await s.ruby(STATE)
+    check(after == before, f"the sun was left different: {before} {after}")
+    await s.ruby("i = Sketchup.active_model.shadow_info\ni['DisplayShadows'] = false\ni['NorthAngle'] = 0\nnil")
+    return lit["folder"]
+
+
 @case
 async def scenes_with_their_tags_and_cut(s: Live) -> Any:
     await s.ruby(
@@ -221,6 +257,15 @@ async def inspect_finds_what_was_planted(s: Live) -> Any:
     check("sunk" in json.dumps(found.get("overlaps")), found.get("overlaps"))
     check("Hidden things" in json.dumps(found.get("hidden")), found)
     check("open_solids" in out["problems"]["clean"], found.get("open_solids"))
+    await s.ruby(
+        "g = Sketchup.active_model.entities.grep(Sketchup::Group).find { |x| x.name == 'furniture' }\n"
+        "h = g.entities.add_group\n"
+        "f = h.entities.add_face([[4610, 1500], [4630, 1500], [4630, 1520], [4610, 1520]].map { |x, y| "
+        "[x.mm, y.mm, 400.mm] })\nf.reverse! if f.normal.z < 0\nf.pushpull(200.mm)\nnil"
+    )
+    handle = next(p for p in (await s.call("inspect", checks=["floating"]))["problems"]["found"])
+    check(handle["count"] == 1 and "1 more hang" in handle["note"] and "furniture" in handle["note"], handle)
+    await s.call("undo", steps=1)
     inside = await s.call("inspect", what="furniture", depth=2, checks=False)
     check(len(inside["items"]) == 7, [i["name"] for i in inside["items"]])  # furniture, and 6 names in it
 

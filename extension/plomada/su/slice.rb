@@ -39,7 +39,7 @@ module Plomada
 
             raise InvalidParams, 'too much geometry in this cut; name the pieces to compare (what)' if (count += segs.size) > MAX_SEGMENTS
 
-            out[i]['pieces'] << { 'piece' => p.path, 'tag' => p.tag, 'segments' => segs.map { |s| s.map { |v| v.round(2) } } }
+            out[i]['pieces'] << { 'piece' => p.path, 'tag' => Pick.worn(p), 'segments' => segs.map { |s| s.map { |v| v.round(2) } } }
           end
           true
         end

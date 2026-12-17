@@ -16,6 +16,12 @@ from .cadread_sheet import View, num, one_line, pt
 
 LIMIT_MAX = 500
 POINTS_MAX = 40  # a longer polyline is thinned in the answer, and says so
+POINTS_DETAIL = 2000  # the same with detail
+FILL_POINTS = 8  # the outline of a fill with more than this is left to detail
+BLOCKS_HOW = (
+    "a block stands with its base at `at`: mirrored=true flips its y axis first, then it turns rotation_deg "
+    "counter-clockwise"
+)
 
 
 def plain(text: str) -> str:
@@ -32,21 +38,22 @@ def ring_area(pts: list[tuple[float, float]]) -> float:
     return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in itertools.pairwise([*pts, pts[0]]))) / 2.0
 
 
-def _points(pts: list[tuple[float, float]]) -> dict[str, Any]:
-    if len(pts) <= POINTS_MAX:
+def _points(pts: list[tuple[float, float]], most: int = POINTS_MAX) -> dict[str, Any]:
+    if len(pts) <= most:
         return {"pts": [pt(p) for p in pts]}
     from shapely.geometry import LineString
 
     tol = 1.0
     thin = pts
-    while len(thin) > POINTS_MAX and tol < 5000:
+    while len(thin) > most and tol < 5000:
         thin = list(LineString(pts).simplify(tol).coords)
         tol *= 2
     return {"pts": [pt(p) for p in thin], "thinned": f"{len(pts)} points, within {num(tol / 2)} mm"}
 
 
-def prim_row(p: tuple) -> dict[str, Any]:
-    """The geometry of one primitive (local mm)."""
+def prim_row(p: tuple, detail: bool = False) -> dict[str, Any]:
+    """The geometry of one primitive (local mm). A fill says where it is and how large; its outline, with detail."""
+    most = POINTS_DETAIL if detail else POINTS_MAX
     if p[0] == "a":
         cx, cy, r, _, sweep = p[2]
         if sweep > 2 * math.pi - 1e-6:
@@ -61,18 +68,23 @@ def prim_row(p: tuple) -> dict[str, Any]:
             "len": num(r * sweep),
         }
     if p[0] == "l":
-        return {**_points(p[2]), "len": num(path_length(p[2]))}
+        return {**_points(p[2], most), "len": num(path_length(p[2]))}
     if p[0] == "h":
         rings = sorted(p[2], key=ring_area, reverse=True)
-        return {"rings": len(rings), "area_m2": round(ring_area(rings[0]) / 1e6, 2), **_points(rings[0])}
+        out = {"rings": len(rings), "area_m2": round(ring_area(rings[0]) / 1e6, 2)}
+        if detail:
+            return out | {"outlines": [_points(ring, most) for ring in rings]}
+        if len(rings[0]) <= FILL_POINTS:
+            return out | _points(rings[0])
+        return out | {"box": [num(v) for v in ix.box_of(rings[0])], "outline_points": sum(len(ring) for ring in rings)}
     x, y, h, rot, text, *_ = p[2]
-    out: dict[str, Any] = {"text": text, "at": pt((x, y)), "h": num(h)}
+    out = {"text": text, "at": pt((x, y)), "h": num(h)}
     if abs(math.sin(rot)) > 0.01 or math.cos(rot) < 0:
         out["rot"] = num(math.degrees(rot))
     return out
 
 
-def entity_row(view: View, n: int) -> dict[str, Any]:
+def entity_row(view: View, n: int, detail: bool = False) -> dict[str, Any]:
     """One entity as a compact record; its layer, type and block are told by its group."""
     e = view.sheet.ents[n]
     b = view.local_box(e["box"])
@@ -81,10 +93,8 @@ def entity_row(view: View, n: int) -> dict[str, Any]:
         m = e["m"][0]
         row["at"] = pt(view.local(e["at"]))
         rot = math.degrees(math.atan2(m[1], m[0]))
-        if abs(rot) > 0.05:
-            row["rot"] = num(rot)
-        if m[0] * m[3] - m[1] * m[2] < 0:
-            row["mirrored"] = True
+        row["rotation_deg"] = num(round(rot, 1) % 360.0)
+        row["mirrored"] = m[0] * m[3] - m[1] * m[2] < 0
         scale = [round(math.hypot(m[0], m[1]), 3), round(math.hypot(m[2], m[3]), 3)]
         if max(abs(s - 1.0) for s in scale) > 0.002:
             row["scale"] = scale[0] if abs(scale[0] - scale[1]) < 0.002 else scale
@@ -100,7 +110,7 @@ def entity_row(view: View, n: int) -> dict[str, Any]:
         return row
     if len(prims) == 1:
         p = prims[0]
-        row |= prim_row(p)
+        row |= prim_row(p, detail)
         if p[0] == "l" and e.get("closed"):
             row["closed"] = True
             row["area_m2"] = round(ring_area(p[2]) / 1e6, 2)
@@ -181,6 +191,7 @@ def run_query(
     hidden: bool = False,
     limit: int = 80,
     offset: int = 0,
+    detail: bool = False,
 ) -> dict[str, Any]:
     """See cadread.query."""
     s = view.sheet
@@ -220,12 +231,16 @@ def run_query(
         for _, _, _, what in same:
             if isinstance(what, tuple):
                 n, i, p = what
-                items.append({"id": f"{s.ents[n]['id']}/{i}", **prim_row(p)})
+                items.append({"id": f"{s.ents[n]['id']}/{i}", **prim_row(p, detail)})
             else:
-                items.append(entity_row(view, what))
+                items.append(entity_row(view, what, detail))
         group["items"] = items
         groups.append(group)
     out: dict[str, Any] = {"frame": view.frame(), "total": len(rows), "groups": groups}
+    if any("rotation_deg" in row for g in groups for row in g["items"]):
+        out["blocks"] = BLOCKS_HOW
+    if any("outline_points" in row for g in groups for row in g["items"]):
+        out["fills"] = "shown by their box and area; detail=true gives their outlines"
     if offset + limit < len(rows):
         out["next_offset"] = offset + limit
         shown = {(g["layer"], g["type"], g.get("block", "")) for g in groups}

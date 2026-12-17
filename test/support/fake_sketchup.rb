@@ -236,9 +236,18 @@ module Sketchup
 
       before, label, transparent = @open
       @open = nil
-      return true if before == state
+      return tell(:onTransactionEmpty) if before == state
 
       undo_stack.push([before, label]) unless transparent && !undo_stack.empty?
+      tell(:onTransactionCommit)
+    end
+
+    def add_observer(observer) = observers.push(observer).any?
+    def remove_observer(observer) = !observers.delete(observer).nil?
+    def observers = (@observers ||= [])
+
+    def tell(what)
+      observers.each { |o| o.public_send(what, self) }
       true
     end
 

@@ -2,6 +2,7 @@
 
 require_relative 'kit'
 require_relative 'pick'
+require_relative 'light'
 
 module Plomada
   module SU
@@ -41,7 +42,7 @@ module Plomada
       def save(model)
         ro = model.rendering_options
         { camera: copy(model.active_view.camera), options: OPTIONS.to_h { |k| [k, ro[k]] }, page: model.pages.selected_page,
-          shadows: model.shadow_info['DisplayShadows'], transition: model.options['PageOptions']['ShowTransition'],
+          shadows: Light.own(model), transition: model.options['PageOptions']['ShowTransition'],
           tags: model.layers.map { |l| [l, l.visible?] }, plane: model.entities.active_section_plane }
       end
 
@@ -55,7 +56,7 @@ module Plomada
         plane = saved[:plane]&.valid? ? saved[:plane] : nil
         model.entities.active_section_plane = plane unless model.entities.active_section_plane == plane
         saved[:options].each { |k, v| option(model, k, v) unless v.nil? || same?(model.rendering_options[k], v) }
-        model.shadow_info['DisplayShadows'] = saved[:shadows] if model.shadow_info['DisplayShadows'] != saved[:shadows]
+        saved[:shadows].each { |k, v| model.shadow_info[k] = v if model.shadow_info[k] != v }
         page = model.options['PageOptions']
         page['ShowTransition'] = saved[:transition] if page['ShowTransition'] != saved[:transition]
         model.active_view.camera = saved[:camera]

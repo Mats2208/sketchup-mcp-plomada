@@ -13,7 +13,7 @@ from typing import Any
 
 from mcp.server.mcpserver import Context
 
-OUTPUT_CHARS = 6_000  # printed text answered; a longer one goes to a file
+OUTPUT_CHARS = 12_000  # printed text answered; a longer one goes to a file
 RESULT_CHARS = 12_000  # returned value answered, as JSON
 FILES_KEPT = 20  # such files kept in the temp folder
 PROGRESS_S = 5.0  # s between signs of life during a run
@@ -57,14 +57,16 @@ def shape(answer: dict[str, Any]) -> dict[str, Any]:
 
 
 def compact(out: dict[str, Any]) -> str:
-    """JSON with one line per field and one per row of changes: cheap to read, still JSON."""
+    """JSON with one line per field, per row of changes and per value of a long list: cheap to read, still JSON."""
 
     def dump(value: Any) -> str:
         return json.dumps(value, ensure_ascii=False)
 
     lines = []
     for key, value in out.items():
-        if key == "changes" and isinstance(value, dict):
+        if key == "result" and isinstance(value, list) and len(value) > 1 and len(dump(value)) > 250:
+            lines.append(f" {dump(key)}: [\n" + ",\n".join(f"  {dump(v)}" for v in value) + "]")
+        elif key == "changes" and isinstance(value, dict):
             rows = []
             for k, v in value.items():
                 if isinstance(v, list) and v and isinstance(v[0], dict | str):

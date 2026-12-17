@@ -6,10 +6,138 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-17
+
+Ruby free, and feedback. The agent understands the drawing or the brief, reasons, creates freely in Ruby, and Plomada
+tells it what really happened. The parametric builders stay, as an option. The design and its principles are in
+[docs/PLAN_0.8.md](docs/PLAN_0.8.md).
+
+### Added
+- **`execute_ruby` takes `path`** (an absolute `.rb` file; `__FILE__`, `__dir__` and `require_relative` work), **`args`**
+  (JSON the code reads as `args['name']`), **`deadline_s`** (1 to 600, default 60), **`label`** (the name of the undo step)
+  and **`capture`** (`changes`, `current` or `fit`: also returns an image taken after the run).
+- **`execute_ruby` answers `changes`:** what the run created, replaced, modified and deleted (name, tag, box in mm, faces,
+  whether it is a closed solid), loose geometry, new scenes, tags and materials, and warnings (open solids, empty groups,
+  objects on a hidden tag, objects of an impossible size, copies exactly on top of each other, a big model compared at its
+  top level only).
+- **Errors with their line:** class, message, file, line, an excerpt, `called_from`, the backtrace of the agent's own code,
+  the cause, Ruby's "Did you mean?" hints, what was printed before the error, the files already written, and whether the
+  model went back to how it was.
+- **One undo step per run**, also when the code starts and commits its own operations; a run that changes nothing leaves
+  none. `files_written` lists what a run wrote (undo does not delete files). What would hang or close SketchUp is refused
+  when the code makes the call, and `notes` names it.
+- **A SketchUp that runs a script or an export answers nothing, and `status` now says so:** "busy, not hung", with what runs,
+  for how long and its limit. A call to a busy SketchUp waits for the script to end, within its limit, instead of failing as
+  "not responding", and the bridge reports progress to the client every 5 s while an `execute_ruby` runs.
+- **Reading a CAD drawing without SketchUp:** `cad_overview` (units and how sure they are, the drawings of a sheet as zones,
+  layers, blocks, levels), `cad_image` (a zone or a box, with a ruler in mm), `cad_query` (entities by zone, box, layer,
+  type, block or text), `cad_measure` (distances, what a cut crosses, rooms and areas, wall thicknesses, written dimensions
+  against the linework) and `cad_hypotheses` (walls, openings, rooms, stairs, curves and voids as guesses, with evidence and
+  doubts). DXF or DWG; what is read is cached (`PLOMADA_CAD_CACHE`). `cad_query` gives blocks their `rotation_deg` and
+  `mirrored`, and takes `detail` for the whole outline of fills and long polylines.
+- **`look`, `measure`, `inspect` and `compare` on any model**, whoever drew it, with nothing changed in it (`look` does not
+  even move its camera, its sun or its undo list). `look`: several named cameras in one call, cuts, scenes and isolated
+  pieces, a contact sheet and rulers in model mm, lit as you ask (`light`: soft `even` daylight with no shadows by default,
+  `sun`, the `model`'s own sun, or a sun of your own). `measure`: distances, clear space, passages, what a line goes through, sizes.
+  `inspect`: totals and observations with a place (open solids, duplicates, overlaps, pieces in the air, hidden tags, things
+  at the origin). `compare`: the model cut in plan against a DXF, a DWG or a plan JSON, with the differences
+  numbered: first what is missing or moved (`differences`), then frames, leaves and small things grouped by reason
+  (`details`). It takes `zone` and `box` in the local coordinates of the `cad_` tools. Pieces
+  are named by `"Name"`, `"N00_*"`, `"House/door*"`, `"tag:Roof"` or `"id:123"`.
+- **`export_drawings` for any model:** `levels` (else the storeys Plomada built, else the large floors it finds; the answer
+  says which), `fit` and `hide`. **`export_model` writes `glb`**, checks the file (written now; for a GLB, whole, with its
+  meshes, nodes, materials and triangles), names what the exporter skipped (`left_out`: tags that are off, hidden pieces) and
+  takes `only` and `hide`.
+- **`Plomada::Kit`**, optional Ruby helpers for the agent's own code, in millimetres: `walls` (one closed solid with
+  openings and arched heads), `openings`, `joinery`, `slab`, `sweep`, `roof`, `stairs`, `railing`, `curtain_wall`, `box`,
+  `circle`, `points`, `group`, `material`, `info` and `help`. `joinery` makes hinged or sliding leaves, open to an angle;
+  `walls` takes an end that stops at a face of another wall, or inside it, to its axis and prints what moved; `railing`
+  follows the side of a stair or climbs a list of heights.
+- **A short list of 16 tools, and `toolbox`** for the 35 others: `toolbox()` lists them by group, `toolbox(name)` gives what a
+  tool takes, `toolbox(name, arguments)` runs it with its own validation. `PLOMADA_TOOLS=all` lists all 51. The tools of the
+  list are not run through it, so a permission for `toolbox` does not reach `execute_ruby`.
+- `status(use=...)` picks the SketchUp to work with and lists the others (`other_sketchups`).
+- `scripts/live_ruby.py`, `live_feedback.py` and `live_kit.py` (live checks in a real SketchUp) and `scripts/ruby_tests.py`
+  (the Ruby suite on SketchUp's own Ruby, with SketchUp closed).
+
+### Changed
+- **`execute_ruby` returns `result` as data** (JSON; lengths and points in mm; `result_type: "inspect"` when the value cannot
+  be JSON), not as the text of `inspect`. `elapsed_ms` is now `ran_ms`. `undo` says how many steps the run left (1, or 0
+  when it changed nothing), and when it left one and `changes` saw nothing, the summary says something else may have
+  changed (a material's colour, an attribute, a face).
+- **The filter by words is gone.** Code that merely mentioned `system`, `exec`, `spawn`, `fork`, `exit`, `abort`, a backtick,
+  `%x`, `Thread.new` or `Sketchup.quit` was refused before it ran, comments and strings included. Now only the calls that would
+  hang or close SketchUp are refused, when the code makes them: dialogs (`UI.messagebox`, `UI.inputbox`, the file panels),
+  `Model#save`, `Model#close`, `Sketchup.open_file`, `Sketchup.file_new`, `Sketchup.quit`, `Sketchup.undo`, `system`, `exec`,
+  `spawn`, `fork`, backticks and `exit!`. `Thread.new` is allowed, and `exit` ends the run with an error that reverts it.
+- **The time limit is `deadline_s`** (60 s by default, up to 600), kept by a watchdog thread (a check of the clock every 256
+  lines where threads do not run), not a soft deadline of 10 s checked on every line. The code may be 1 MiB (was 200 KiB),
+  what it prints and returns 256 KiB (was 64 KiB), and a script run twice no longer prints "already initialized constant".
+- **`export_drawings` answers `images` as a list of file names** inside `dir`, not a list of objects with `name`, `style`,
+  `path`, `width`, `height` and `px_per_m`; `px_per_m` stays at the top. `export_drawings` and `export_model` no longer return
+  `job_id`, `steps` and `max_step_ms` (`export_model` neither `elapsed_ms`). `export_drawings` no longer refuses a model Plomada
+  did not build; its plot plan is `planta_techos` where a Plomada model gets `planta_lote`; `px_per_m` defaults to 110 and goes
+  lower when the model is too large for it.
+- **Stairs: the last riser is the edge of the floor or landing above.** A flight of `n` risers now ends at its `(n - 1)`th
+  riser, where the upper floor begins; its highest point used to be a full riser higher, a loose sheet over that floor. The
+  layout still reports `top`, `n` risers high, and `Plomada::Kit.stairs` follows the same rule.
+- **The objects of a plan have a layer of their own in DXF:** `PLOMADA-OBJETO` carries the record, and in the `drawing` style
+  their outlines are also drawn on `A-FURN`. Style `layers` lists them as left out: their block, height and model travel
+  only in the record.
+- The server lists 16 tools and its instructions and skill now teach the way to work: understand, reason, create in Ruby, look
+  and measure, correct. `execute_ruby` is no longer discouraged; the descriptions of `plan_from_dxf` and `cad_hypotheses` say
+  "a guess". Error sentences send the agent to `status`, `look` and `inspect` instead of `get_plan` and `job_status`.
+- Documentation rewritten around that way of working: README, SECURITY, `docs/` and `skill/`.
+
+### Fixed
+- `write_plan_dxf` failed on a plan that has `objects`; it now writes them, and `build_from_autocad` reads them back.
+- A flight of stairs whose riser is taller than the concrete is thick did not close; its soffit now meets the last tread.
+- A plain `rescue` in the code swallowed the deadline of `execute_ruby` (it was a `StandardError`); it no longer does, and one
+  that a `rescue Exception` swallows is raised again 5 s later, so the run still ends, reverted and reported as cut.
+- An error of SketchUp during a call said its changes "were rolled back" even when they could not be; it now says when they
+  could not.
+
+## [0.7.1] - 2026-12-17
+
+Several SketchUps at once, levels from sections, slab edges, cancellable reads and cleaner repairs.
+
+### Added
+- **Several SketchUps at once.** Each extension listens on its own port (7883, or the next free one when another SketchUp
+  holds it, up to 10 tries) and writes its own entry in `instances/<pid>.json`. `sketchup_instances` lists them (port, pid, the
+  file each has open) and `use_sketchup` picks one; `status` reports the file open and the pid. When the SketchUp in use is
+  gone and exactly one other runs, a call moves to it; with several, it fails and names them, because it never guesses which
+  file to edit.
+- **`levels_from_dxf(path, region)`:** the levels written on the sections and elevations of a sheet (`+6.01`, `-1.74`,
+  `±0.00`, `NPT +1.26`), clustered and sorted, with how many marks repeat each and the rise between consecutive levels, so a
+  storey's elevation comes from the drawing.
+- **Slab edges in `plan_from_dxf`:** `layers.slab_edges` names the lines of the slab's own edge (balconies, cantilevers); the
+  faces they close against the building's outline join the slab, edge lines that stop short are bridged, and a rectangle
+  crossed by both diagonals (the drawing's sign for a void) becomes a hole. `slab_seeds` are points inside areas that are slab,
+  as a hatch's pick points. Everything added, bridged or left open is reported in `extras.slab_edges`.
+- `plan_from_dxf(objects=false)` leaves furniture, plants and vehicles out (door leaves stay): a light model of the building.
+- **Vehicles:** blocks named like cars, trucks, motorcycles or bicycles, and elongated detailed blocks the size of a car, are
+  `vehicle` objects built as a body and a glazed cabin, not boxes.
+- `build_plan(repair=true)` joins walls drawn in two pieces either side of the wall they cross into one wall running
+  through it, before building; each join is listed in `repairs`.
+
+### Changed
+- **`plan_from_dxf` runs in a child process,** so cancelling the call stops the read (a thread could not be stopped) and
+  several reads run side by side.
+- **Materials:** `MAT_aluminio` (satin aluminium) for mullions, window and door frames and railings; `MAT_vidrio` is clear glass
+  (lighter, alpha 0.15 instead of 0.35); `MAT_metal` stays the dark steel of table frames and vehicles.
+- In `plan_from_dxf`, the slab and the wall bands follow curved walls instead of their chords, and curved glazing (concentric
+  arcs) becomes one curved curtain wall.
+
+### Fixed
+- A repair that moved a wall end by less than 1 mm looped up to 40 times; it now joins the walls it can, or gives up.
+- A slab that came out empty was dropped without a word; it now warns and says what to check.
+- Car-sized elongated blocks were read as tree canopies.
+- Curved glazing was cut into short straight pieces.
+
 ## [0.7.0] - 2026-12-01
 
-Real architects' drawings, tested on a 12-floor student project (a cultural centre: one DWG with every floor
-side by side, glazed façades, 137 column blocks, ~600 furniture blocks, built-in furniture as linework).
+Real architects' drawings, tested on a 12-floor project (one DWG with every floor side by side, glazed façades,
+137 column blocks, ~600 furniture blocks, built-in furniture as linework).
 
 ### Fixed
 - A job that ran across a save (auto-save included) stopped with "the active model changed": SketchUp gives

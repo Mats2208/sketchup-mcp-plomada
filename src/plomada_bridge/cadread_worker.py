@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sys
+import traceback
 from typing import Any
 
 from . import cadread
@@ -19,7 +20,11 @@ def main() -> None:
     except cadread.CadReadError as exc:
         answer = {"error": str(exc), "kind": "CadReadError"}
     except Exception as exc:  # reported to the parent, which raises it there
-        answer = {"error": f"{type(exc).__name__}: {exc}", "kind": type(exc).__name__}
+        answer = {
+            "error": f"{type(exc).__name__}: {exc}",
+            "kind": type(exc).__name__,
+            "trace": traceback.format_exc(),
+        }
     sys.stdout.buffer.write(json.dumps(answer, ensure_ascii=False).encode("utf-8"))
     sys.stdout.flush()
 

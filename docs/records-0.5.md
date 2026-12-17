@@ -2,7 +2,8 @@
 
 The wire format build_plan takes (`Plan.to_wire()` in Python, `Plan.normalize` in Ruby). Everything is
 millimetres, storey-local world coordinates (the storey is built at z 0 and lifted), z up. Every record may
-carry `"v": 1`; any other version is refused. Ids are unique per list.
+carry `"v": 1`; any other version is refused. Ids are unique per list. Since 0.8 `build_plan` and the tools that
+take these records run through the `toolbox` (see the README).
 
 ## Points and bulges
 
@@ -51,7 +52,7 @@ when explicit)}`. `height` is floor to floor. Recommended names: SS, N00, N01, N
  "holes": [[[1000,1000],[2000,1000],[2000,2000],[1000,2000]]], "thickness": 150, "top_offset": 0,
  "material": "MAT_piso_porcelanato", "edge_band": {"height": 450, "depth": 150}}
 ```
-`thickness` > 0 (default 150), `top_offset` mm relative to the storey floor (default 0, -2000..2000),
+`thickness` > 0 (default 150), `top_offset` mm relative to the storey floor (default 0, -6000..6000),
 `material` a Plomada material name (default MAT_piso_porcelanato), `edge_band` null or
 `{height > 0, depth > 0}`. With one or more slab records the storey's automatic slab is not built.
 
@@ -103,6 +104,20 @@ slab, water `depth` above the slab) on any other storey.
 ```
 Slope `|z_end - z_start| / axis length` at most `ramp_max_slope` (0.20); refused above with both numbers.
 
+### object (0.7)
+```json
+{"v": 1, "kind": "object", "id": "O1", "name": "SILLA 01", "outline": [[1000,1000],[1450,1000],[1450,1450],[1000,1450]],
+ "at": [1225,1225], "rotation": 90, "box": [-225,-225,225,225], "height": 800, "z": 0, "category": "seat",
+ "material": "MAT_mobiliario"}
+```
+A block of the drawing standing where it is drawn (a seat, a desk, a WC...): the library model mapped to `name` (the
+`designcenter` section of `mapa_componentes.json`; `model` names another key) scaled into its box, else the `outline`
+extruded from `z` to `z + height` (default 750). `at` and `rotation` (degrees, counter-clockwise) are the INSERT's; `box`
+is the block's footprint in its own axes, `[xmin, ymin, xmax, ymax]` from the insert point before rotation, and needs `at`;
+`mirror` (`x` or `y`) says the INSERT was mirrored. Also `category`, `layer`, `material` (default `MAT_mobiliario`).
+In a DXF its record sits on the layer `PLOMADA-OBJETO`, with its outline as the geometry; `write_plan_dxf` also draws the
+outline on `A-FURN` in the `drawing` style.
+
 ## Build options (build_plan)
 
 `elevation` (explicit storey elevation, as 0.4), `ground_level_mm` (default 0, stored in the model).
@@ -114,4 +129,5 @@ ACADMCP_ARCH) is a 0.5 record: its geometry comes from the entity (LWPOLYLINE ->
 with bulges; CIRCLE -> column at + diameter), its parameters from the payload. Layer fallbacks without
 XDATA: PLOMADA-LOSA (slab), PLOMADA-BARANDA (railing), PLOMADA-JARDINERA (planter),
 PLOMADA-MURO-<thickness mm> (wall), PLOMADA-MURO-CORTINA (curtain_wall), PLOMADA-PILETA (pool),
-PLOMADA-RAMPA (ramp), CIRCLE on PLOMADA-COLUMNA (column); ids from the entity handle.
+PLOMADA-RAMPA (ramp), CIRCLE on PLOMADA-COLUMNA (column); ids from the entity handle. A bare entity on PLOMADA-RAMPA or
+PLOMADA-OBJETO is skipped with a warning: a ramp's `z_end` and an object's block, height and model travel only in XDATA.

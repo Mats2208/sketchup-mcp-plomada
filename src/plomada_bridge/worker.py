@@ -13,6 +13,7 @@ import contextlib
 import dataclasses
 import json
 import sys
+import traceback
 from typing import Any
 
 from .infer import InferError, InferOptions, LayerRoles, infer_plan
@@ -72,7 +73,9 @@ async def run_infer(path: str, opts: InferOptions) -> dict[str, Any]:
     if "error" in answer:
         if answer.get("kind") == "InferError":
             raise InferError(answer["error"])
-        raise RuntimeError(answer["error"])
+        broken = RuntimeError(answer["error"])
+        broken.add_note(answer.get("trace", ""))
+        raise broken
     return answer["result"]
 
 
@@ -84,7 +87,11 @@ def main() -> None:
     except InferError as exc:
         answer = {"error": str(exc), "kind": "InferError"}
     except Exception as exc:  # reported to the parent, which raises it there
-        answer = {"error": f"{type(exc).__name__}: {exc}", "kind": type(exc).__name__}
+        answer = {
+            "error": f"{type(exc).__name__}: {exc}",
+            "kind": type(exc).__name__,
+            "trace": traceback.format_exc(),
+        }
     sys.stdout.buffer.write(json.dumps(answer, default=str).encode("utf-8"))
     sys.stdout.flush()
 

@@ -55,8 +55,19 @@ class TestRubyEval < Minitest::Test
 
   def test_a_run_that_only_looks_leaves_no_undo_step
     out = run_ruby('Sketchup.active_model.entities.length')
-    refute out.key?('undo')
+    assert_equal({ 'steps' => 0 }, out['undo'])
+    assert_equal Plomada::Changes::NOTHING, out['changes']['summary']
     assert_equal 1, @model.undo_stack.size
+    assert_empty @model.observers
+  end
+
+  def test_a_change_the_summary_cannot_see_is_told_as_an_undo_step
+    out = run_ruby("Sketchup.active_model.set_attribute('mine', 'x', 1)")
+    assert_equal 1, out['undo']['steps']
+    assert_equal Plomada::Changes::UNSEEN, out['changes']['summary']
+    assert_equal 2, @model.undo_stack.size
+    @model.define_singleton_method(:add_observer) { |_| false } # a SketchUp that does not say how it ended
+    assert_equal '0 or 1', run_ruby("Sketchup.active_model.set_attribute('mine', 'x', 2)")['undo']['steps']
   end
 
   def test_empty_operations_do_not_take_the_step_below

@@ -122,6 +122,21 @@ async def undo_one_step_after_a_plain_run(s: Live) -> Any:
 
 
 @case
+async def undo_tells_the_truth_of_what_it_cannot_see(s: Live) -> Any:
+    await s.ruby("Sketchup.active_model.materials.add('live_undo').color = 'red'\nnil")
+    painted = await s.ruby("Sketchup.active_model.materials['live_undo'].color = 'blue'\nnil")
+    check(painted["undo"]["steps"] == 1, painted)
+    tagged = await s.ruby("Sketchup.active_model.set_attribute('live', 'x', rand)\nnil")
+    check(tagged["undo"]["steps"] == 1 and "something else" in tagged["changes"]["summary"], tagged)
+    check((await s.ruby("Sketchup.active_model.materials.size"))["undo"] == {"steps": 0}, "a look left a step")
+    for _ in range(2):
+        await s.undo()
+    left = await s.ruby("Sketchup.active_model.materials['live_undo'].color.to_a")
+    check(left["result"][:3] == [255, 0, 0], left)
+    await s.undo()
+
+
+@case
 async def undo_one_step_with_own_operations(s: Live) -> Any:
     await s.ruby(BOX + "box.call('base', 0)")
     out = await s.ruby(
@@ -147,7 +162,7 @@ async def undo_survives_empty_operations(s: Live) -> Any:
     await s.undo()
     check(await s.count() == 1, "one undo must leave only base")
     looked = await s.ruby("1")
-    check("undo" not in looked, looked)
+    check(looked["undo"] == {"steps": 0}, looked)
     await s.undo()  # the run that only looked left no step, so this one takes base
     check(await s.count() == 0, "a run that changed nothing left an undo step")
 

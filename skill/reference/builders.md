@@ -125,7 +125,7 @@ ids repeat between storeys.
 - `auto_scenes()`: one camera per room, four exteriors and an aerial, no coordinates needed;
 - `export_scene_images(dir, width, height, style)`;
 - `export_drawings(dir)`: plans, elevations, sections and axonometrics as PNG, all at one scale;
-- `export_model(path, "obj")` for Blender. Not FBX: SketchUp writes ASCII FBX, which Blender refuses.
+- `export_model(path, "glb")` for Blender. Not FBX: SketchUp writes ASCII FBX, which Blender refuses.
 
 ## Editing an existing build
 

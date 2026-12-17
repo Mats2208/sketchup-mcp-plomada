@@ -16,7 +16,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.tools.base import Tool
 from mcp_types import CallToolResult, ToolAnnotations
 from mcp_types import Tool as MCPTool
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from .feedback import text
 
@@ -82,6 +82,24 @@ class ShortListServer(MCPServer):
     async def list_tools(self) -> list[MCPTool]:
         tools = await super().list_tools()
         return tools if self.shown is None else [t for t in tools if t.name in self.shown]
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], context: Context | None = None) -> Any:
+        try:
+            return await super().call_tool(name, arguments, context)
+        except ToolError as exc:
+            if not isinstance(exc.__cause__, ValidationError):
+                raise
+            raise ToolError(f"{name} refused its arguments: {wrong(exc.__cause__)}") from exc.__cause__
+
+
+def wrong(err: ValidationError) -> str:
+    """What does not fit, by argument, without the library's own wording around it."""
+    rows: dict[str, str] = {}
+    for e in err.errors(include_url=False, include_context=False):
+        path = ".".join(str(p) for p in e["loc"])
+        rows.setdefault(path, f"{path}: {e['msg'].removeprefix('Value error, ')}")
+    said = list(rows.values())
+    return "; ".join(said[:5]) + (f"; and {len(said) - 5} more" if len(said) > 5 else "")
 
 
 def first_sentence(doc: str) -> str:

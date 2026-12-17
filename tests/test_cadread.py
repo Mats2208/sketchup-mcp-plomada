@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import math
 import os
 
+import ezdxf
 import pytest
 from PIL import Image
 
@@ -168,6 +170,7 @@ def test_blocks_open_into_pieces_in_place(odd):
     stretched, mirrored = sorted(items(r), key=lambda i: -i["at"][1])
     assert stretched["scale"] == [2, 1]
     assert mirrored["mirrored"] is True
+    assert all({"rotation_deg", "mirrored"} <= set(i) for i in items(r)) and "counter-clockwise" in r["blocks"]
     x0, y0, x1, y1 = stretched["box"]
     assert (x1 - x0, y1 - y0) == (2000, 1000)
     inner = items(cadread.query(odd, blocks=["MESA"], types=["INSERT"], inside=True))
@@ -441,3 +444,35 @@ def test_cancelling_kills_the_child(drawing, monkeypatch):
 
     asyncio.run(go())
     assert started[0].returncode is not None
+
+
+def test_fills_are_short_until_their_outline_is_asked(tmp_path):
+    doc = ezdxf.new("R2013")
+    doc.units = ezdxf.units.MM
+    msp = doc.modelspace()
+    msp.add_line((0, 0), (6000, 0))
+    ring = [(3000 + 900 * math.cos(i / 50), 3000 + 900 * math.sin(i / 50)) for i in range(300)]
+    for pts in (ring, [(0, 0), (500, 0), (500, 400), (0, 400)]):
+        msp.add_hatch(dxfattribs={"layer": "FILL"}).paths.add_polyline_path(pts, is_closed=True)
+    path = tmp_path / "fills.dxf"
+    doc.saveas(path)
+    r = cadread.query(str(path), types=["HATCH"])
+    big, small = items(r)
+    assert (
+        big["outline_points"] >= 300 and "pts" not in big and big["box"] == pytest.approx([2100, 2100, 3900, 3900], 5)
+    )
+    assert len(small["pts"]) <= 5 and "detail=true" in r["fills"]
+    whole = items(cadread.query(str(path), types=["HATCH"], detail=True))[0]
+    assert len(whole["outlines"][0]["pts"]) >= 300
+
+
+def test_a_turned_and_mirrored_block_says_how(tmp_path):
+    doc = ezdxf.new("R2013")
+    doc.units = ezdxf.units.MM
+    doc.blocks.new("SEAT").add_lwpolyline([(0, 0), (400, 0), (400, 100)])
+    for i, (turn, flip) in enumerate(((0, 1), (90, 1), (330, 1), (30, -1))):
+        doc.modelspace().add_blockref("SEAT", (i * 1000, 0), dxfattribs={"rotation": turn, "yscale": flip})
+    path = tmp_path / "seats.dxf"
+    doc.saveas(path)
+    rows = sorted(items(cadread.query(str(path), types=["INSERT"])), key=lambda i: i["at"][0])
+    assert [(i["rotation_deg"], i["mirrored"]) for i in rows] == [(0, False), (90, False), (330, False), (30, True)]

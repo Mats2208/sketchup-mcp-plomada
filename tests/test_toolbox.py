@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 from mcp.client import Client
 
@@ -135,9 +136,11 @@ def test_the_cad_tools_read_a_drawing_without_sketchup(run, tmp_path, monkeypatc
 
 
 def test_status_picks_another_sketchup(run, tmp_path):
+    tower = f"torre-{os.getpid()}"  # the fakes of another test run may answer on nearby ports
+
     async def go():
         one = await FakeExtension(handlers={"status": lambda p: {"model_title": "casa", "pid": 11}}).start()
-        two = await FakeExtension(handlers={"status": lambda p: {"model_title": "torre", "pid": 22}}).start()
+        two = await FakeExtension(handlers={"status": lambda p: {"model_title": tower, "pid": 22}}).start()
         (tmp_path / "instances").mkdir()
         for e, pid in ((one, 11), (two, 22)):
             (tmp_path / "instances" / f"{pid}.json").write_text(json.dumps({"port": e.port, "pid": pid}), "utf-8")
@@ -145,15 +148,19 @@ def test_status_picks_another_sketchup(run, tmp_path):
         try:
             async with Client(create_server(bridge)) as client:
                 first = await client.call_tool("status", {})
-                second = await client.call_tool("status", {"use": "torre"})
-                return first, second, bridge.config.port == two.port, await client.call_tool("status", {"use": "nada"})
+                second = await client.call_tool("status", {"use": tower})
+                wrong = await client.call_tool("status", {"use": "nada"})
+                return first, second, bridge.config.port == two.port, wrong, two.port
         finally:
             await bridge.client.close()
             await one.stop()
             await two.stop()
 
-    first, second, moved, wrong = run(go())
+    first, second, moved, wrong, port = run(go())
+    assert not first.is_error, _text(first)
     st = first.structured_content
-    assert st["model_title"] == "casa" and [o["model_title"] for o in st["other_sketchups"]] == ["torre"]
-    assert second.structured_content["model_title"] == "torre" and moved
-    assert wrong.is_error and "casa" in _text(wrong) and "torre" in _text(wrong)
+    assert st["model_title"] == "casa" and tower in [
+        o["model_title"] for o in st["other_sketchups"] if o["port"] == port
+    ]
+    assert second.structured_content["model_title"] == tower and moved
+    assert wrong.is_error and "casa" in _text(wrong) and tower in _text(wrong)

@@ -25,7 +25,10 @@ module Plomada
     FAR_MM = 2_000_000.0  # a piece larger or farther than this is probably in the wrong unit
     TINY_MM = 1.0
     NOTHING = 'no change seen in groups, components, loose geometry, scenes, tags or materials. Not watched: shadows, ' \
-              'style and camera (undo does not revert them), the colour of a material and attributes (undo does)'
+              'style and camera (undo does not revert them)'
+
+    UNSEEN = 'no change seen in groups, components, loose geometry, scenes, tags or materials, but something else ' \
+             'may have changed and left an undo step (see undo): the colour of a material, an attribute, a face'
 
     module_function
 
@@ -184,7 +187,11 @@ module Plomada
 
     def parent_name(snap, defn)
       owner = snap.owner(defn.id)
-      owner ? title(snap, owner) : defn.name
+      return defn.name unless owner
+      return title(snap, owner) unless owner.name.empty? && defn.group && !owner.parent.zero?
+
+      above = snap.defns[owner.parent] or return title(snap, owner)
+      "#{title(snap, owner)} in #{parent_name(snap, above)}"
     end
 
     # {tag => objects} of the rows past the listed ones.

@@ -22,6 +22,7 @@ module Plomada
     ROOFS = %w[flat gable hip].freeze
     STAIRS = %w[straight l u].freeze
     RAILINGS = %w[bars glass solid].freeze
+    LEAVES = %w[hinged sliding].freeze
     RISER_MM = 175.0 # the riser stairs aims at when it is not given their number
 
     # name => [signature, what it does, example]. scripts/live_kit.py runs every example.
@@ -42,10 +43,12 @@ module Plomada
                'A circle as a closed path: a column is slab(circle(...)), a round hole goes in holes.',
                "K.slab(K.circle([0, 0], 400), thickness: 2800, top: 2800, name: 'Column')"],
       walls: ["walls([{ path:, thickness:, height:, openings:, closed:, side:, id: }, ...], z: 0, height: 2800, thickness: 200, #{COMMON})",
-              'Walls drawn by their axis, as ONE closed solid: corners mitred, a path that ends on another wall joins it, openings ' \
+              'Walls drawn by their axis, as ONE closed solid: corners mitred; a path that ends on the axis, on the face or inside the ' \
+              'thickness of another wall joins it, and two that overlap at their ends make a corner (what it moved is printed; ' \
+              'openings stay where they were). openings ' \
               'cut through with their jambs. side: center, left or right of the axis. An opening is { at:, width:, height:, sill:, ' \
-              'arch:, kind:, id: }: at runs along the path from its start to the near jamb; arch is the rise of an arched head; ' \
-              'kind is door, or window when it has a sill. It refuses, with numbers, what it cannot join (three ends in one ' \
+              'arch:, kind:, id:, swing:, hand:, leaf:, open: }: at runs along the path from its start to the near jamb; arch is the rise of an arched head; ' \
+              'kind is door, or window when it has a sill; the last four are for joinery. It refuses, with numbers, what it cannot join (three ends in one ' \
               'point, an opening over a corner).',
               "K.walls([{ path: [[0, 0], [8000, 0], [8000, 6000], [0, 6000]], closed: true,\n" \
               "           openings: [{ at: 1000, width: 900, height: 2100 }, { at: 5600, width: 1800, height: 1200, sill: 900 }] },\n" \
@@ -59,9 +62,13 @@ module Plomada
                  "K.group('Shutters') do |g|\n" \
                  "  K.openings(w).each { |o| K.box([0, 110, 0], [o[:width], 140, o[:height]], into: g).transform!(o[:tr]) }\n" \
                  'end'],
-      joinery: ['joinery(walls_group, name: nil, tag: nil, into: nil)',
-                'Plain windows and doors (frame, glass, leaf) in every opening of what walls drew, as components. A start, or a stand-in.',
-                "K.joinery(K.walls([{ path: [[0, 0], [4000, 0]], openings: [{ at: 1000, width: 900, height: 2400, arch: 300 }] }], name: 'W'), name: 'Doors')"],
+      joinery: ["joinery(walls_group, leaf: 'hinged', open: 0, name: nil, tag: nil, into: nil)",
+                'Plain windows and doors (frame, glass, leaf) in every opening of what walls drew, as components. A start, or a stand-in. ' \
+                'open: degrees of a hinged leaf (0 to 120), per cent of a sliding one. leaf: sliding gives two glazed leaves in a frame, or one ' \
+                'leaf hung on the face of the wall for a door under 1400. An opening may carry its own leaf: and open:, and swing: in or out ' \
+                '(the side), hand: left or right (the hinge, or the way it slides).',
+                "K.joinery(K.walls([{ path: [[0, 0], [4000, 0]],\n" \
+                "  openings: [{ at: 400, width: 900, height: 2100, open: 80 }, { at: 1900, width: 1800, height: 2100, leaf: 'sliding', open: 50 }] }], name: 'W'), name: 'Doors')"],
       slab: ["slab(outline, thickness:, top: 0, holes: [], #{COMMON})",
              'A flat plate of any outline, arcs included, with holes. Also a deck, a plinth, a column, a pool floor.',
              "K.slab([[0, 0], [6000, 0, 0.3], [6000, 4000], [0, 4000]], thickness: 200, holes: [K.circle([2000, 2000], 900)], name: 'Floor')"],
@@ -70,7 +77,7 @@ module Plomada
               'out is outward on a closed path and to the right of the way on an open one.',
               "K.sweep([[0, 0], [6000, 0], [6000, 4000], [0, 4000]], [[0, 0], [60, 0], [180, 120], [180, 200], [0, 200]], z: 2800, closed: true, name: 'Cornice')"],
       roof: ["roof(outline, kind: 'hip', base: 2800, pitch: 25, overhang: 400, thickness: 200, gable_walls: 0, #{COMMON})",
-             'hip: one slope per side on any outline (L, T, U). gable: a rectangle, ridge along the long side; gable_walls is the ' \
+             'A roof on an outline. hip: one slope per side on any outline (L, T, U). gable: a rectangle, ridge along the long side; gable_walls is the ' \
              'thickness of its end walls. flat. base is the height where the roof meets the outer face of the walls.',
              "K.roof([[0, 0], [9000, 0], [9000, 4000], [5000, 4000], [5000, 8000], [0, 8000]], base: 2800, pitch: 28, name: 'Roof', material: '#9A5B43')"],
       stairs: ["stairs(at, rise:, width: 1000, going: 280, risers: nil, direction: 0, kind: 'straight', turn: 'left', z: 0, #{COMMON})",
@@ -78,26 +85,34 @@ module Plomada
                "l or u (with a landing). The last riser lands on the floor above. info(group) gives the footprint, for the hole in that floor.",
                "s = K.stairs([0, 0], rise: 2950, width: 1100, kind: 'u', name: 'Stairs')\n" \
                "K.slab([[-1500, -2000], [6000, -2000], [6000, 4000], [-1500, 4000]], thickness: 150, top: 2950, holes: [K.info(s)['footprint']], name: 'Upper floor')"],
-      railing: ["railing(path, z: 0, height: 1100, style: 'bars', rail: true, closed: false, name: nil, tag: nil, into: nil)",
-                'A level railing on a path: bars, glass or solid. Posts, bars and panes are groups inside.',
-                "K.railing([[0, 0], [4000, 0, 0.2], [4000, 3000]], z: 2950, style: 'glass', name: 'Railing')"],
+      railing: ["railing(path, z: 0, height: 1100, style: 'bars', rail: true, closed: false, side: 'left', name: nil, tag: nil, into: nil)",
+                'A railing on a path: bars, glass or solid. Posts, bars and panes are groups inside. z is the height of its foot, or a list ' \
+                'with one for each point of the path: it then climbs (a ramp, a curved stair). In place of the path, what stairs drew: it ' \
+                'follows its nosings and landings on that side, left or right going up. info(stairs)["sides"] has those lines, [x, y, z].',
+                "s = K.stairs([0, 0], rise: 2800, kind: 'l', name: 'Stairs')\n" \
+                "K.railing(s, side: 'left', name: 'Stair railing')\n" \
+                "K.railing([[0, 3000], [4000, 3000, 0.2], [4000, 6000]], z: [0, 0, 500], style: 'glass', name: 'Ramp railing')"],
       curtain_wall: ["curtain_wall(path, height:, z: 0, spacing: 1200, transoms: [], profile: [50, 100], closed: false, name: nil, tag: nil, into: nil)",
                      'Mullions, rails and glass along a path. transoms are heights over z; profile is [face, depth] of a mullion.',
                      "K.curtain_wall([[0, 0], [6000, 0], [6000, 3000]], height: 3200, transoms: [900], name: 'Glazing')"],
       info: ['info(group)',
              'What the kit remembers of a piece: the openings of walls; footprint, risers, riser and going of stairs; top of a roof.',
              "K.info(K.stairs([0, 0], rise: 2800, name: 'Stairs'))['riser']"],
-      help: ['help(name = nil)', 'This list, or one function with an example.', 'K.help(:walls)']
+      help: ['help(*names)', 'The list, or those functions in full, each with an example.', 'K.help(:walls)']
     }.freeze
 
     class << self
-      def help(name = nil)
-        unless name
-          return ["K = Plomada::Kit. Millimetres, z up; a path vertex is [x, y] or [x, y, bulge]; each returns its Sketchup::Group. " \
-                  'K.help(:walls) gives one with an example.'] + DOCS.map { |_, (call, text, _)| "#{call}: #{text[/\A.*?\.(?= |\z)/] || text}" }
+      # The list is short on purpose: it has to fit in an answer together with whatever else the run prints.
+      def help(*names)
+        if names.empty?
+          return ['K = Plomada::Kit. Millimetres, z up; a path vertex is [x, y] or [x, y, bulge]. What draws also takes name:, tag:, ' \
+                  'material:, into: and returns its group. K.help(:walls, :roof) explains those, with an example of each.'] +
+                 DOCS.map { |_, (call, text, _)| "#{brief(call)}: #{text[/\A.*?\.(?= |\z)/].chop}" }
         end
-        call, text, example = DOCS[name.to_sym] || raise(InvalidParams, "no #{name.inspect} in the kit; it has #{DOCS.keys.join(', ')}")
-        ["K.#{call}", text, "K = Plomada::Kit\n#{example}"]
+        names.flat_map do |name|
+          call, text, example = DOCS[name.to_sym] || raise(InvalidParams, "no #{name.inspect} in the kit; it has #{DOCS.keys.join(', ')}")
+          ["K.#{call}", text, "K = Plomada::Kit\n#{example}"]
+        end
       end
 
       def group(name = nil, tag: nil, material: nil, into: nil)
@@ -157,12 +172,14 @@ module Plomada
                      'justification' => choice(w[:side] || 'center', %w[center left right], "#{id} side") }
           (w[:openings] || []).each { |o| cuts << opening(o, id, cuts.size + 1) }
         end
+        walls, cuts, said = Geometry.meet_ends(walls, cuts)
+        said.each { |line| puts "K.walls: #{line}" }
         layout = Geometry.solve_walls(walls, cuts, storey_height: positive(height, 'height'))
         faces = layout[:faces].map { |f| { outer: lift(f[:outer], z), holes: f[:holes].map { |h| lift(h, z) }, normal: f[:normal] } }
         g = solid(faces, **common)
         remember(g, 'openings' => layout[:openings].map do |f|
           { 'id' => f[:id], 'kind' => f[:kind], 'width' => f[:width], 'height' => f[:height], 'sill' => f[:sill], 'thickness' => f[:thickness],
-            'arch' => f[:record]['arch_rise'], 'swing' => f[:swing], 'hand' => f[:hand],
+            'arch' => f[:record]['arch_rise'], 'swing' => f[:swing], 'hand' => f[:hand], 'leaf' => f[:record]['leaf'], 'open' => f[:record]['open'],
             'origin' => [f[:origin][0], f[:origin][1], f[:origin][2] + z], 'x' => f[:xaxis], 'y' => f[:yaxis] }
         end)
       end
@@ -174,10 +191,16 @@ module Plomada
         end
       end
 
-      def joinery(walls, name: nil, tag: nil, into: nil)
-        found = openings(walls)
+      def joinery(walls, leaf: 'hinged', open: 0, name: nil, tag: nil, into: nil)
+        found = openings(walls).map { |o| o.merge(leaf: choice(o[:leaf] || leaf, LEAVES, 'leaf'), open: o[:open] || open) }
+        found.each { |o| opened(o[:open], o[:leaf], o[:id]) }
         group(name, tag: tag, into: into) do |g|
           found.each do |o|
+            moved = o[:kind] == 'door' && o[:open].to_f.positive?
+            if o[:leaf] == 'sliding' || moved
+              g.entities.add_instance(leaved(o), o[:tr]).name = o[:id].to_s
+              next
+            end
             frame = { kind: o[:kind], width: o[:width], height: o[:height], thickness: o[:thickness], swing: o[:swing], hand: o[:hand],
                       record: { 'head' => o[:arch] ? 'arch' : 'flat', 'arch_rise' => o[:arch] } }
             g.entities.add_instance(SU::Openings.definition(model, frame), o[:tr]).name = o[:id].to_s
@@ -245,10 +268,16 @@ module Plomada
         layout = Geometry.stair_layout(rec)
         g = pieces(layout[:pieces].map { |p| { name: p[:name], faces: p[:faces].map { |f| f.map { |q| [q[0], q[1], q[2] + z] } } } }, **common)
         remember(g, 'footprint' => layout[:footprint].map { |p| p.map { |v| v.round(3) } }, 'risers' => risers,
-                    'riser' => (rise / risers).round(1), 'going' => rec['going'], 'top' => z + rise)
+                    'riser' => (rise / risers).round(1), 'going' => rec['going'], 'top' => z + rise,
+                    'sides' => Geometry.stair_sides(rec).transform_values { |l| l.map { |x, y, h| [x.round(3), y.round(3), (h + z).round(3)] } })
       end
 
-      def railing(path, z: 0, height: 1100, style: 'bars', rail: true, closed: false, name: nil, tag: nil, into: nil)
+      def railing(path, z: 0, height: 1100, style: 'bars', rail: true, closed: false, side: 'left', name: nil, tag: nil, into: nil)
+        line, foot = climb(path, z, closed, side)
+        if line
+          parts = Geometry.climbing_railing(line, choice(style, RAILINGS, 'style'), positive(height, 'height'), rail: rail, foot: foot)
+          return pieces(parts, name: name, tag: tag, into: into)
+        end
         rec = { 'path' => vertices(path), 'closed' => closed ? true : false, 'inset' => 0.0, 'height' => positive(height, 'height'),
                 'rail' => rail, 'style' => choice(style, RAILINGS, 'style') }
         pieces(Geometry.railing_parts(rec, [], number(z, 'z'))[:parts], name: name, tag: tag, into: into)
@@ -267,6 +296,8 @@ module Plomada
       end
 
       private
+
+      def brief(call) = call.sub(/(?:, )?(?:name|tag): nil.*\)/, ')')
 
       def model = Sketchup.active_model
 
@@ -309,13 +340,74 @@ module Plomada
       end
 
       def opening(raw, wall, number)
-        o = keys(raw, "an opening of #{wall}", %i[at width height sill arch kind id swing hand])
+        o = keys(raw, "an opening of #{wall}", %i[at width height sill arch kind id swing hand leaf open])
         id = (o[:id] || "#{wall}_#{number}").to_s
         kind = choice(o[:kind] || ((o[:sill] || 0).positive? ? 'window' : 'door'), %w[door window], "#{id} kind")
         { 'id' => id, 'wall' => wall, 'opening_kind' => kind, 'offset' => number(o[:at], "#{id} at"), 'width' => positive(o[:width], "#{id} width"),
           'sill' => number(o[:sill] || 0, "#{id} sill"), 'height' => positive(o[:height], "#{id} height"), 'swing' => choice(o[:swing] || 'in', %w[in out], "#{id} swing"),
-          'hand' => choice(o[:hand] || 'left', %w[left right], "#{id} hand"), 'head' => o[:arch] ? 'arch' : 'flat',
+          'hand' => choice(o[:hand] || 'left', %w[left right], "#{id} hand"), 'leaf' => o[:leaf] && choice(o[:leaf], LEAVES, "#{id} leaf"),
+          'open' => o[:open] && opened(o[:open], (o[:leaf] || 'hinged').to_s, id), 'head' => o[:arch] ? 'arch' : 'flat',
           'arch_rise' => o[:arch] && arch(o, id) }
+      end
+
+      # A railing that climbs: [[[x, y, z], ...], mm its posts go under that line]; nil for a level one.
+      def climb(path, z, closed, side)
+        if path.respond_to?(:get_attribute)
+          sides = info(path)['sides'] or raise InvalidParams, "#{path.name.inspect} was not drawn by K.stairs: pass a path with a list of z"
+          tr = path.transformation
+          line = sides.fetch(choice(side, %w[left right], 'side')).map { |p| SU.to_mm(SU.pt(p).transform(tr)) }
+          return [line, info(path)['riser'].to_f]
+        end
+        return nil unless z.is_a?(Array)
+
+        pts = vertices(path)
+        raise InvalidParams, "z needs a height for each point of the path: #{pts.size} points, #{z.size} heights" unless z.size == pts.size
+        raise InvalidParams, 'a railing with a list of heights is open: leave closed out' if closed
+
+        heights = z.each_with_index.map { |v, i| number(v, "z[#{i}]") }
+        line = pts.each_cons(2).with_index.flat_map do |(a, b), i|
+          run = Geometry::Arc.tessellate(a[0, 2], b[0, 2], a[2], fine(a, b))
+          run[0..-2].each_with_index.map { |p, k| [*p, heights[i] + ((heights[i + 1] - heights[i]) * k / (run.size - 1))] }
+        end
+        [line << [*pts[-1][0, 2], heights[-1]], 0.0]
+      end
+
+      # The component of an opening whose leaf slides or stands open.
+      def leaved(o)
+        size = [o[:width], o[:height], o[:thickness]].map { |v| Geometry.fmt(v.round(1)) }.join('x')
+        name = "kit_#{o[:kind]}_#{o[:leaf]}_#{size}_#{Geometry.fmt(o[:open].to_f)}_#{o[:swing]}_#{o[:hand]}#{"_#{Geometry.fmt(o[:arch])}" if o[:arch]}"
+        defn = model.definitions[name]
+        return defn if defn && defn.entities.size.positive?
+
+        defn ||= model.definitions.add(name)
+        leaf_parts(o).each do |part|
+          SU::Openings.add_part(model, defn.entities, part)
+          next unless part[:hinge] && o[:open].to_f.positive?
+
+          piece = defn.entities.grep(Sketchup::Group).last
+          turn = Geometry.leaf_turn(part, o[:swing], o[:open].to_f)
+          piece.transform!(Geom::Transformation.rotation(SU.pt(part[:pivot]), Z_AXIS, turn * Math::PI / 180.0))
+        end
+        defn
+      end
+
+      def leaf_parts(o)
+        if o[:leaf] == 'sliding'
+          raise InvalidParams, "#{o[:id]}: an arched opening has no sliding leaf here; draw it, or use leaf: 'hinged'" if o[:arch]
+
+          return Geometry.sliding_parts(o[:kind], o[:width], o[:height], o[:thickness], open: o[:open].to_f,
+                                        side: o[:swing] == 'out' ? -1.0 : 1.0, way: o[:hand] == 'right' ? -1.0 : 1.0)
+        end
+        return Geometry.door_parts(o[:width], o[:height], o[:thickness], o[:swing], o[:hand]) unless o[:arch]
+
+        Geometry.arch_door_parts(o[:width], o[:height], o[:arch], o[:thickness], o[:swing], o[:hand])
+      end
+
+      def opened(value, leaf, id)
+        most = leaf == 'sliding' ? 100 : 120
+        return value.to_f if value.is_a?(Numeric) && value.between?(0, most)
+
+        raise InvalidParams, "#{id} open goes from 0 to #{most} (#{leaf == 'sliding' ? 'per cent' : 'degrees'}), got #{value.inspect}"
       end
 
       def arch(opening, id)

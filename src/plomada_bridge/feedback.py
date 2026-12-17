@@ -5,6 +5,7 @@ They change nothing in the model and judge nothing: they show, measure and point
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections import Counter
 from collections.abc import Callable
@@ -17,9 +18,11 @@ from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import compare as cmp
+from .boxes import SPACE, Frame, PlanBox, SpaceBox
 from .compare_image import picture
 from .contact import finish, jpeg, new_folder
 from .errors import BridgeError, describe
+from .rubyrun import keep_alive
 
 READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 SURVEY_TIMEOUT_S = 90.0
@@ -33,8 +36,8 @@ SELECTOR = (
     '"id:123" (persistent id)'
 )
 Point = Annotated[list[float], Field(min_length=3, max_length=3)]
+Side = Literal["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"]
 Pieces = str | int | list[str | int]
-Box = Annotated[list[Point], Field(min_length=2, max_length=2)]
 
 
 class Cut(BaseModel):
@@ -51,6 +54,27 @@ class Cut(BaseModel):
     ] = None
     point: Annotated[Point | None, Field(description="a point of a free plane")] = None
     normal: Annotated[Point | None, Field(description="its normal, toward what stays")] = None
+
+
+class Sun(BaseModel):
+    """A sun of your own. Left out, it comes over the left shoulder of each view, 42 degrees high."""
+
+    model_config = ConfigDict(extra="forbid")
+    from_: Annotated[
+        Side | float | None,
+        Field(alias="from", description="where it comes from; degrees are clockwise from +y"),
+    ] = None
+    height: Annotated[float | None, Field(ge=0, le=85, description="degrees over the horizon")] = None
+    time: Annotated[
+        str | None,
+        Field(description='"MM-DD HH:MM" in the place and with the north of the model, in place of from and height'),
+    ] = None
+    shadows: Annotated[bool, Field(description="cast them")] = True
+    light: Annotated[float | None, Field(ge=0, le=100, description="strength of the sun; default 72")] = None
+    dark: Annotated[float | None, Field(ge=0, le=100, description="light in the shade; default 48")] = None
+
+
+Lit = Literal["even", "sun", "model"] | Sun
 
 
 class LookView(BaseModel):
@@ -74,11 +98,13 @@ class LookView(BaseModel):
     scene: Annotated[str | None, Field(description="an existing scene")] = None
     cut: Annotated[Cut | None, Field(description="alone it is seen square on; with from or eye, from there")] = None
     fit: Annotated[
-        Pieces | Box | None, Field(description="what fills the frame: pieces or a box in mm; default all that shows")
+        Frame,
+        Field(description=f"what fills the frame: pieces, or a box {SPACE} in mm; default all that shows"),
     ] = None
     only: Annotated[Pieces | None, Field(description="show only these pieces")] = None
     hide: Annotated[Pieces | None, Field(description="hide these pieces")] = None
     style: Literal["shaded", "line", "mono", "xray"] | None = None
+    light: Lit | None = None
 
 
 class Measurement(BaseModel):
@@ -161,7 +187,7 @@ def look_rows(images: list[dict[str, Any]], style: str) -> list[dict[str, Any]]:
             new["style"] = row["style"]
         if frame := row.get("frame"):
             new["shows_mm"] = {f[0]: [round(f[1]), round(f[2])] for f in (frame["u"], frame["v"])}
-        new |= {k: row[k] for k in ("eye_mm", "target_mm", "notes") if k in row}
+        new |= {k: row[k] for k in ("eye_mm", "target_mm", "light", "notes") if k in row}
         out.append(new)
     return out
 
@@ -180,6 +206,14 @@ def shorten_survey(out: dict[str, Any], limit: int) -> dict[str, Any]:
             out["items"] = items[:limit]
             out["items_not_listed"] = len(items) - limit
         out["everything_in"] = full
+    return out
+
+
+def detail_rows(details: list[dict[str, Any]]) -> dict[str, Any]:
+    """{why: [{n, say, box}, ...]}: the details by what explains them."""
+    out: dict[str, Any] = {}
+    for d in details:
+        out.setdefault(d["why"], []).append({k: d[k] for k in ("n", "say", "box", "pieces") if k in d})
     return out
 
 
@@ -227,6 +261,13 @@ def register(mcp: MCPServer, b: Any, guard: Callable[..., Any]) -> None:
             Literal["shaded", "line", "mono", "xray"],
             Field(description="shaded: materials; line: black hidden-line drawing; mono: no materials; xray"),
         ] = "shaded",
+        light: Annotated[
+            Lit,
+            Field(
+                description="even: soft daylight without shadows, floors and rooms readable; sun: the same side, with "
+                "cast shadows; model: the model's own sun and shadows; or an object"
+            ),
+        ] = "even",
         width: Annotated[int, Field(ge=64, le=4096, description="px of each image")] = 960,
         height: Annotated[int, Field(ge=64, le=4096, description="px of each image")] = 640,
         dir: Annotated[str | None, Field(description="folder for the images; default one in %TEMP%")] = None,
@@ -234,11 +275,13 @@ def register(mcp: MCPServer, b: Any, guard: Callable[..., Any]) -> None:
         """Sees any model from several named cameras in one call: sides, corners, eye level, cuts, scenes, pieces on
         their own. Answers one light contact sheet and the file of each image. Parallel views and cuts carry rulers
         in model mm, so a place in the image is a coordinate. What dwarfs the rest (a lawn, neighbours) is left out
-        of the frame and the notes say so; fit chooses. Nothing in the model, its camera or its undo list changes."""
+        of the frame and the notes say so; fit chooses. Nothing in the model, its camera, its sun or its undo list
+        changes."""
         folder = Path(dir) if dir else new_folder("look")
         wanted = [v if isinstance(v, str) else given(v) for v in views or ["aerial"]]
         params: dict[str, Any] = {"views": wanted, "dir": folder.as_posix(), "width": width, "height": height}
-        params |= {k: v for k, v in {"only": only, "hide": hide, "style": style}.items() if v is not None}
+        lit = given(light) if isinstance(light, Sun) else light
+        params |= {k: v for k, v in {"only": only, "hide": hide, "style": style, "light": lit}.items() if v is not None}
         await awake("look")
         out = await ask("look", "look", params, LOOK_TIMEOUT_S, ctx)
         data = finish(out["images"])
@@ -252,8 +295,7 @@ def register(mcp: MCPServer, b: Any, guard: Callable[..., Any]) -> None:
             for row in answer["images"]:
                 if left := [n for n in row.pop("notes", []) if n not in shared]:
                     row["notes"] = left
-        if out.get("hidden_tags"):
-            answer["hidden_tags"] = out["hidden_tags"]
+        answer |= {k: out[k] for k in ("shadows_in_model", "hidden_tags") if out.get(k)}
         return CallToolResult(content=[text(answer), picture_of(data)])
 
     @mcp.tool(annotations=READ, structured_output=False)
@@ -274,7 +316,9 @@ def register(mcp: MCPServer, b: Any, guard: Callable[..., Any]) -> None:
     @guard
     async def inspect(
         what: Annotated[Pieces | None, Field(description="only these pieces and what is in them: " + SELECTOR)] = None,
-        inside: Annotated[Box | None, Field(description="only what reaches this box: two corners, mm")] = None,
+        inside: Annotated[
+            SpaceBox | None, Field(description=f"only what reaches this box, {SPACE} in mm; box_mm as answered will do")
+        ] = None,
         depth: Annotated[int, Field(ge=1, le=10, description="levels of nesting listed in items")] = 1,
         checks: Annotated[
             bool
@@ -309,6 +353,7 @@ def register(mcp: MCPServer, b: Any, guard: Callable[..., Any]) -> None:
     @mcp.tool(annotations=READ, structured_output=False)
     @guard
     async def compare(
+        ctx: Context,
         path: Annotated[
             str | None, Field(description="the drawing: .dxf, .dwg or a plan .json (PlanInput: walls, openings)")
         ] = None,
@@ -320,15 +365,22 @@ def register(mcp: MCPServer, b: Any, guard: Callable[..., Any]) -> None:
         what: Annotated[
             Pieces | None, Field(description="the pieces to compare; default those named or tagged like walls")
         ] = None,
+        zone: Annotated[
+            str | None,
+            Field(
+                description="DXF: the drawing of the sheet to compare with, as cad_overview names it (Z1...). Its "
+                "coordinates are those of the cad_ tools: a model made in them lands by itself"
+            ),
+        ] = None,
+        box: PlanBox = None,
         layers: Annotated[
             list[str] | None,
-            Field(description="DXF: compare the lines of these layers (* allowed); default the plan in it, else walls"),
+            Field(
+                description="DXF: compare the lines of these layers (* allowed), say walls, columns and windows; "
+                "default the plan in it, else walls"
+            ),
         ] = None,
-        region: Annotated[
-            list[list[float]] | None,
-            Field(description="DXF with several drawings: [[x, y], [x, y]] of this one, in its own units"),
-        ] = None,
-        units: Literal["auto", "mm", "cm", "m", "in", "ft"] = "auto",
+        units: Literal["auto", "mm", "cm", "dm", "m", "in", "ft"] = "auto",
         tolerance: Annotated[float, Field(gt=0, le=500, description="mm a difference must pass to be listed")] = 20.0,
         align: Annotated[
             Literal["auto", "none"] | list[float],
@@ -340,11 +392,13 @@ def register(mcp: MCPServer, b: Any, guard: Callable[..., Any]) -> None:
     ) -> CallToolResult:
         """The model cut in plan against a drawing: one image of both, with the differences numbered, and the list
         with place and size. A plan names them (an opening moved, its width, sill or head, a wall missing or extra);
-        an ordinary DXF gives the places where the lines do not match. It informs, it never blocks: a difference may
-        be your design."""
+        an ordinary DXF gives the places where the lines do not match: differences are walls and windows missing,
+        extra or elsewhere; details, after them, what is only drawn another way (a frame, a leaf, a pane), small, or
+        on a layer not compared. It informs, it never blocks: a difference may be your design."""
         try:
-            ref = cmp.load(path, plan, layers, units, region)
-        except (cmp.CompareError, ValueError) as exc:
+            async with keep_alive(ctx, LOOK_TIMEOUT_S, "compare"):
+                ref = await cmp.load(path, plan, layers, units, zone, box)
+        except cmp.CompareError as exc:
             raise ToolError(f"compare refused its input: {exc}") from None
         if isinstance(align, list) and len(align) != 2:
             raise ToolError("compare refused its input: align must be auto, none or [dx, dy] in mm")
@@ -371,9 +425,13 @@ def register(mcp: MCPServer, b: Any, guard: Callable[..., Any]) -> None:
         for z, c in zip(zs, cuts, strict=True):
             shapes[z], bad = cmp.solid_of([p for p in c["pieces"] if p["piece"] in names])
             open_ones.update(bad)
-        out: dict[str, Any] = {"drawing": ref.name, "cut_z": floor + cut, "pieces": sorted(names)[:12]}
-        if len(names) > 12:
-            out["pieces_not_listed"] = len(names) - 12
+        held = Counter(cmp.holder(p) for p in pieces)
+        out: dict[str, Any] = {"drawing": ref.name}
+        if ref.frame:
+            out["frame"] = {k: ref.frame[k] for k in ("zone", "origin_mm", "unit")}
+        out |= {"cut_z": floor + cut, "pieces": [f"{n} x{c}" if c > 1 else n for n, c in sorted(held.items())[:12]]}
+        if len(held) > 12:
+            out["pieces_not_listed"] = len(held) - 12
         segs = (
             cmp.outline(shapes[cut])
             if ref.plan and not shapes[cut].is_empty
@@ -395,6 +453,20 @@ def register(mcp: MCPServer, b: Any, guard: Callable[..., Any]) -> None:
                 f"{land['match_unmoved']:.0%} before, {land['match']:.0%} after). Coordinates here are the model's. "
                 "align=none compares without it; to make the files agree, move the model by the opposite"
             )
+
+        def there(some: list[cmp.Segment]) -> list[cmp.Segment]:
+            return cmp.moved(cmp.turned(some, land["turn"]), *land["move"])
+
+        if box is not None:  # what is outside was not asked about
+            zone_box = go(cmp.box(*box))
+            pieces = cmp.inside(pieces, zone_box)
+            shapes[cut] = shapes[cut].intersection(zone_box)
+            if not pieces:
+                raise ToolError("the model has nothing in that box at this cut: check box, zone, elevation and what")
+            land["match"] = cmp.match(
+                [tuple(s) for p in pieces for s in p["segments"]], there(ref.lines), max(tol, 5.0)
+            )
+            out["match"] = round(land["match"], 3)
         if land["match"] < 0.5:
             out["poor_match"] = (
                 "less than half of the model's lines are in the drawing: check elevation, cut, what, units or that "
@@ -404,18 +476,25 @@ def register(mcp: MCPServer, b: Any, guard: Callable[..., Any]) -> None:
             res, found = cmp.compare_plan(ref.plan, shapes, cut, go, tol)
             res.differences += await sills(found, sorted(names), floor, tol)
         else:
-            moved = cmp.moved(cmp.turned(ref.lines, land["turn"]), *land["move"])
-            res = cmp.compare_lines(shapes[cut], segs, moved, tol)
+            others = {n: there(v) for n, v in ref.others.items()}
+            res = await asyncio.to_thread(
+                cmp.compare_lines, shapes[cut], pieces, there(ref.lines), tol, there(ref.joinery), others
+            )
             out["layers"] = ref.layers
-        order = sorted(res.differences, key=lambda d: (d["kind"] == "wall_extra", -d["size_mm"]))
+        order = sorted(res.differences, key=lambda d: (d["kind"] == "detail", d["kind"] == "wall_extra", -d["size_mm"]))
         out["checked"] = res.checked | {"tolerance": tol}
-        out["count"] = len(order)
         shown = [{"n": i + 1, **{k: v for k, v in d.items() if k != "size_mm"}} for i, d in enumerate(order)]
+        main = [d for d in shown if d["kind"] != "detail"]
+        details = shown[len(main) :]
+        out["count"] = len(main)
         folder = new_folder("compare")
-        out["differences"] = shown[:ROWS_SHOWN]
-        if len(shown) > ROWS_SHOWN:
+        out["differences"] = main[:ROWS_SHOWN]
+        if details:
+            out["details_count"] = len(details)
+            out["details"] = detail_rows(details[:ROWS_SHOWN])
+        if max(len(main), len(details)) > ROWS_SHOWN:
             out["all_in"] = write_json(folder, "differences.json", shown)
-        res.differences = shown[:ROWS_SHOWN]
+        res.differences = [*details[:ROWS_SHOWN], *main[:ROWS_SHOWN]]
         notes = [*ref.notes, *([note] if note else [])]
         if open_ones:
             notes.append(f"not closed, so not filled in the image: {', '.join(sorted(open_ones)[:5])}")

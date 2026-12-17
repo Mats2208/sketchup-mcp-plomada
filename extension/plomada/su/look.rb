@@ -2,6 +2,7 @@
 
 require 'fileutils'
 require_relative 'stage'
+require_relative 'light'
 require_relative '../jobs'
 require_relative '../geometry'
 
@@ -10,7 +11,7 @@ module Plomada
     # look: several named views of any model in one call, one image per job
     # step, each taken on a Stage (nothing changes in the model).
     module Look
-      KEYS = %w[name from eye target fov scene cut fit only hide style].freeze
+      KEYS = %w[name from eye target fov scene cut fit only hide style light].freeze
       MAX_VIEWS = 24
       NEAR_MM = 300.0      # an eye this close to a face sees little else
       STANDS_MM = 1000.0   # a left-out piece taller than this over the subject's foot hides it in a level view
@@ -23,7 +24,7 @@ module Plomada
 
         dir = Plan.text(params['dir'], 'dir').tr('\\', '/')
         width, height = Capture.dims(params, 960, 640)
-        base = { 'only' => params['only'], 'hide' => params['hide'], 'style' => params['style'] }.compact
+        base = { 'only' => params['only'], 'hide' => params['hide'], 'style' => params['style'], 'light' => params['light'] }.compact
         views = views(model, params['views'], base)
         shots = views.each_with_index.map { |v, i| shot(model, v, i, width, height) }
         images = []
@@ -37,7 +38,7 @@ module Plomada
             images << take(model, s, path)
           }]
         end
-        UnitJob.new('Plomada: look', units, operation: false) { { 'images' => images }.merge(dark(model)) }
+        UnitJob.new('Plomada: look', units, operation: false) { { 'images' => images }.merge(shadows(model, shots), dark(model)) }
       end
 
       def views(model, value, base)
@@ -62,6 +63,7 @@ module Plomada
         path = "views[#{index}]"
         s = { name: (v['name'] || v['scene'] || v['from'] || "view_#{index + 1}").to_s, notes: [], width: width, height: height }
         s[:style] = Plan.choice(v['style'] || 'shaded', "#{path}.style", Stage::STYLES)
+        s[:light] = Light.read(v['light'], "#{path}.light")
         s[:only] = v['only'] && Pick.find(model, v['only'], "#{path}.only")
         s[:hide] = v['hide'] ? Pick.find(model, v['hide'], "#{path}.hide") : []
         s[:cut] = v['cut'] && cut(v['cut'], "#{path}.cut")
@@ -155,11 +157,16 @@ module Plomada
       def take(model, s, path)
         view = model.active_view
         Stage.use(model, scene: !s[:page].nil?) do
-          s[:page] ? scene(model, s) : Stage.style(model, s[:style])
+          own = s[:page] ? scene(model, s) : Light.own(model)
+          Stage.style(model, s[:style])
           Stage.isolate(model, s[:only]) if s[:only]
           Stage.hide(s[:hide])
           Stage.cut(model, s[:cut][:point], s[:cut][:normal]) if s[:cut]
           camera(view, s[:camera]) if s[:camera]
+          lit = s[:light]
+          lit = nil if s[:style] == 'line' && lit[:kind] == 'even' # white faces: there is nothing to shade
+          said = lit && Light.apply(model, lit, view.camera.direction.to_a, own)
+          s[:lit] = said if said
           Stage.write(view, path, s[:width], s[:height])
         end
         out = { 'name' => s[:name], 'path' => path, 'style' => s[:style] }
@@ -167,6 +174,7 @@ module Plomada
         out['frame'] = cam[:frame] if cam && cam[:frame]
         out['eye_mm'] = cam[:eye].map(&:round) if cam && !cam[:frame]
         out['target_mm'] = cam[:target].map(&:round) if cam && !cam[:frame]
+        out['light'] = s[:lit] if s[:lit]
         out['notes'] = s[:notes] unless s[:notes].empty?
         out
       end
@@ -177,13 +185,14 @@ module Plomada
         view.camera = cam
       end
 
-      # The scene as SketchUp shows it: camera, tags, hidden pieces and section cut, drawn in the asked style.
+      # The scene as SketchUp shows it: camera, tags, hidden pieces and section cut. Returns its sun and shadows.
       def scene(model, s)
         model.options['PageOptions']['ShowTransition'] = false
         back = model.pages.selected_page
         model.pages.selected_page = s[:page]
         model.active_view.camera = s[:page].camera
         tags = model.layers.map { |l| [l, l.visible?] }
+        own = Light.own(model)
         plane = model.entities.active_section_plane
         if back && back != s[:page] # the tab goes back now; what the scene set is put on again for the image
           cam = Stage.copy(model.active_view.camera)
@@ -192,7 +201,15 @@ module Plomada
           model.entities.active_section_plane = plane
           model.active_view.camera = cam
         end
-        Stage.style(model, s[:style])
+        own
+      end
+
+      # An image without the shadows the model has on is not how its window shows it: say so.
+      def shadows(model, shots)
+        return {} unless model.shadow_info['DisplayShadows'] && shots.any? { |s| s[:light][:kind] == 'even' }
+
+        { 'shadows_in_model' => 'the model has its shadows on and these images do not draw them: light="model" shows them, light="sun" ' \
+                                'casts some that suit each view' }
       end
 
       # Tags switched off that hold something: the usual reason a piece is missing from an image.

@@ -247,3 +247,114 @@ def test_rulers_and_sheet():
     assert img.size == (960, 630)
     page = sheet([(str(i), img) for i in range(6)])
     assert max(page.size) <= 1568 and len(jpeg(page)) <= 350_000
+
+
+# --- zones, boxes and the sorting of differences --------------------------------------------------------
+
+
+def sheet_dxf(path: Path, shift: tuple[float, float] = (40_000.0, 0.0)) -> Path:
+    """Two plans side by side with titles: PLAN at the origin without its partition, and PLAN itself, shifted."""
+    doc = ezdxf.new("R2013")
+    doc.units = ezdxf.units.MM
+    msp = doc.modelspace()
+    less = json.loads(json.dumps(PLAN))
+    less["walls"].pop()
+    for title, plan, (dx, dy) in (("PLANTA BAJA", less, (0.0, 0.0)), ("PLANTA ALTA", PLAN, shift)):
+        for a, b, c, d in cmp.outline(cmp.plan_solid(Plan.model_validate(plan), 1200)):
+            msp.add_line((a + dx, b + dy), (c + dx, d + dy), dxfattribs={"layer": "A-WALL"})
+        msp.add_text(title, height=300, dxfattribs={"layer": "TEXT"}).set_placement((2000 + dx, -900 + dy))
+        for x in (1000, 5200, 6500):  # door swings, what makes it read as a plan
+            msp.add_arc((x + dx, 200 + dy), 900, 0, 90, dxfattribs={"layer": "A-DOOR"})
+    doc.saveas(path)
+    return path
+
+
+def test_a_zone_is_compared_in_its_own_coordinates(run, tmp_path):
+    path = str(sheet_dxf(tmp_path / "sheet.dxf"))
+    seen = answer(ask(run, tmp_path, house(), "cad_overview", path=path))
+    assert len(seen["zones"]) == 2
+    refused = ask(run, tmp_path, house(), "compare", path=path, layers=["A-WALL"])
+    assert refused.is_error and "pass the zone" in _text(refused) and "Z2" in _text(refused)
+    high = max(seen["zones"], key=lambda z: z["entities"])["id"]  # the one with the partition
+    # the model in the coordinates cad_query answers for that zone
+    lines = answer(ask(run, tmp_path, house(), "cad_query", path=path, zone=high, layers=["A-WALL"], limit=200))
+    pts = [p for g in lines["groups"] for i in g["items"] for p in i["pts"]]
+    x0, y0 = min(p[0] for p in pts), min(p[1] for p in pts)
+    model = json.loads(json.dumps(PLAN))
+    for w in model["walls"]:
+        w["axis"] = [[x + x0, y + y0] for x, y in w["axis"]]
+    out = answer(ask(run, tmp_path, house(model), "compare", path=path, zone=high, align="none"))
+    assert (out["count"], out["match"], out["frame"]["zone"]) == (0, 1.0, high)
+    low = next(z["id"] for z in seen["zones"] if z["id"] != high)
+    out = answer(ask(run, tmp_path, house(), "compare", path=path, zone=low))
+    assert [d["kind"] for d in out["differences"]] == ["wall"] and "solid in the model" in out["differences"][0]["say"]
+    # only the half without the partition, the box written in either way
+    for box_ in ([4500, -500, 9000, 7000], [[4500, -500], [9000, 7000]]):
+        assert answer(ask(run, tmp_path, house(), "compare", path=path, zone=low, box=box_))["count"] == 0
+
+
+def test_boxes_take_both_shapes_and_say_the_right_one(run, tmp_path):
+    fake = FakeExtension(handlers={"inspect": lambda p: {"items": [], "summary": {}}})
+    for inside in ([0, 0, 0, 100, 200, 300], [[100, 200, 0], [0, 0, 300]]):
+        answer(ask(run, tmp_path, fake, "inspect", inside=inside))
+    sent = [p["inside"] for m, p in fake.seen if m == "inspect"]
+    assert sent == [[[0, 0, 0], [100, 200, 300]]] * 2
+    for tool, args in (("inspect", {"inside": [0, 0, 5, 5]}), ("compare", {"path": "x.dxf", "box": [[0, 0], "x"]})):
+        result = ask(run, tmp_path, fake, tool, **args)
+        assert result.is_error and "refused its arguments" in _text(result) and "a box" in _text(result)
+        assert "pydantic" not in _text(result)
+
+
+def test_an_error_of_plomada_itself_is_not_raw_python(run, tmp_path, monkeypatch):
+    def fails(*_: Any) -> Any:
+        raise TypeError("float() argument must be a string")
+
+    monkeypatch.setattr(cmp, "pick_pieces", fails)
+    result = ask(run, tmp_path, house(), "compare", plan=PLAN)
+    said = _text(result)
+    assert result.is_error and "failed inside Plomada" in said and "float()" not in said
+    assert "float()" in Path(said.rsplit("bug report: ", 1)[1].strip()).read_text(encoding="utf-8")
+
+
+def pieces_of(*rows: tuple[str, str, Any]) -> list[dict[str, Any]]:
+    return [{"piece": n, "tag": t, "segments": [list(s) for s in cmp.outline(shape)]} for n, t, shape in rows]
+
+
+def sorted_out(model: list[dict[str, Any]], walls: Any, windows: list[Any], others: dict[str, Any]) -> list[Any]:
+    soft = [s for w in windows for s in cmp.outline(w)]
+    solid, _ = cmp.solid_of(model)
+    layers = {n: cmp.outline(g) for n, g in others.items()}
+    return cmp.compare_lines(solid, model, cmp.outline(walls) + soft, 20.0, soft, layers).differences
+
+
+def test_differences_are_told_apart_from_details():
+    wall, far_wall = box(0, 0, 4000, 200), box(0, 5000, 4000, 5200)
+    pane, frame = box(4000, 90, 6000, 110), box(4000, 0, 6000, 200)
+    leaf = box(1000, 210, 1040, 1100)
+    model = pieces_of(("walls", "Walls", wall), ("glazing/(unnamed group)", "", pane), ("door leaf", "", leaf))
+    rows = sorted_out(model, wall, [frame], {"A-DOOR": leaf})
+    assert {r["kind"] for r in rows} == {"detail"}
+    whys = " ".join(r["why"] for r in rows)
+    assert "built another way" in whys and "layer A-DOOR" in whys
+    # a wall the model lacks and a window with nothing near stay on top
+    rows = sorted_out(model, cmp.unary_union([wall, far_wall]), [frame, box(8000, 0, 9000, 200)], {"A-DOOR": leaf})
+    assert sorted(r["kind"] for r in rows if r["kind"] != "detail") == ["joinery", "wall"]
+    assert next(r for r in rows if r["kind"] == "joinery")["say"].startswith("window or door: ")
+    assert all(r["pieces"] for r in rows if r["only_in_model_mm"])
+
+
+def test_look_sends_the_light_and_says_what_the_model_had(run, tmp_path):
+    def take(params: dict[str, Any]) -> Any:
+        path = tmp_path / "a.jpg"
+        Image.new("RGB", (30, 20), "red").save(path)
+        row = {"name": "a", "path": str(path), "style": "shaded", "light": "sun from west, 42 degrees high"}
+        return {"images": [row], "shadows_in_model": "the model has its shadows on"}
+
+    fake = FakeExtension(handlers={"look": take})
+    out = answer(ask(run, tmp_path, fake, "look", views=["front"]))
+    assert "shadows on" in out["shadows_in_model"] and out["images"][0]["light"].startswith("sun from west")
+    sun = {"from": "east", "height": 30}
+    answer(ask(run, tmp_path, fake, "look", views=[{"from": "left", "light": "model"}], light=sun))
+    first, second = (p for m, p in fake.seen if m == "look")
+    assert first["light"] == "even" and second["light"] == {"from": "east", "height": 30.0, "shadows": True}
+    assert second["views"] == [{"from": "left", "light": "model"}]

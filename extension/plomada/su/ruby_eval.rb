@@ -125,8 +125,9 @@ module Plomada
         notes = operation.notes + guards.notes
         answer['notes'] = notes unless notes.empty?
         answer['changes'] = changes(model, before)
-        # SketchUp keeps no undo step for an operation that changed nothing.
-        answer.delete('undo') if answer['changes']['summary'] == Changes::NOTHING
+        if answer['undo']['steps'] != 0 && answer['changes']['summary'] == Changes::NOTHING
+          answer['changes']['summary'] = Changes::UNSEEN
+        end
         answer
       end
 
@@ -250,14 +251,35 @@ module Plomada
           true
         end
 
-        # {'label' =>, 'steps' => 1}, or steps nil and a note when one step cannot be promised.
+        # What the run left in the undo list, asked to SketchUp: {'label' =>, 'steps' => 1}; steps 0 when it changed
+        # nothing (SketchUp drops an empty operation); '0 or 1' when SketchUp did not say; nil and a note when it
+        # may be more than one.
         def close
           note("start_operation(#{@inner.inspect}) was never committed: committed at the end of the run") if @inner
-          ok = @commit.call
+          ok, kept = watched { @commit.call }
+          return { 'steps' => 0 } if kept == false && !@marked && @sure
           one = @sure && ok != false && (!@marked || mark == @mark)
           note('something in this run closed the undo step before its end (an import, an undo, another extension): ' \
                'it may take more than one undo to revert it') unless one
-          { 'label' => @label, 'steps' => one ? 1 : nil }
+          steps = kept.nil? && !@marked ? '0 or 1' : 1
+          { 'label' => @label, 'steps' => one ? steps : nil }
+        end
+
+        # [value of the block, true | false | nil]: whether SketchUp kept the operation closed in it as an undo step.
+        def watched
+          seen = Commit.new
+          listening = @model.respond_to?(:add_observer) && @model.add_observer(seen)
+          [yield, seen.kept]
+        ensure
+          @model.remove_observer(seen) if listening
+        end
+
+        # Hears how an operation ended. The class itself needs SketchUp only when it is there.
+        class Commit < (defined?(Sketchup::ModelObserver) ? Sketchup::ModelObserver : Object)
+          attr_reader :kept
+
+          def onTransactionCommit(_model) = @kept = true # rubocop:disable Naming/MethodName
+          def onTransactionEmpty(_model) = @kept ||= false # rubocop:disable Naming/MethodName
         end
 
         # Reverts everything since #open. False when SketchUp did not do it; true still has to be checked on the model.

@@ -9,6 +9,11 @@ what it could not classify and what it threw away are all in the report.
 
 The code is `src/plomada_bridge/infer.py`; its module docstring is the short version of this page.
 
+Since 0.8 the way to understand a drawing is the `cad_` tools (`cad_overview`, `cad_image`, `cad_query`, `cad_measure`),
+and `cad_hypotheses` offers walls, openings and stairs with their evidence and doubts. `plan_from_dxf` is the other guess:
+a whole PlanInput, in the `toolbox`, for when you want the plan as data to build, edit or write as DXF. Read its report as
+doubts to contrast with the drawing, not as a plan to trust.
+
 ## How it works
 
 1. **Load.** Model space is read with every INSERT exploded virtually, nested blocks included, with their
@@ -84,13 +89,17 @@ The code is `src/plomada_bridge/infer.py`; its module docstring is the short ver
 
 | Parameter | Default | |
 |---|---|---|
-| `path` | | the DXF. A DWG is refused: save it as DXF first. |
-| `layers` | `null` | `{"walls": [...], "doors": [...], "windows": [...], "rooms": [...], "ignore": [...]}`, wildcards allowed; a role left out is found by name |
+| `path` | | the DXF or DWG (a DWG goes through the ODA File Converter or LibreDWG) |
+| `layers` | `null` | `{"walls": [...], "doors": [...], "windows": [...], "rooms": [...], "ignore": [...], "columns": [...], "furniture": [...], "slab_edges": [...]}`, wildcards allowed; a role left out is found by name |
 | `units` | `auto` | `mm`, `cm`, `dm`, `m`, `in`, `ft` force the unit |
 | `thickness_min`, `thickness_max` | 60, 600 | mm |
 | `default_opening` | `skip` | what an empty gap becomes: `door`, `window`, or `skip` |
 | `door_height` | 2100 | mm, every door |
 | `window_sill`, `window_height` | 900, 1200 | mm, every window |
+| `region` | `null` | `[xmin, ymin, xmax, ymax]` in drawing units: read only the entities whose centre is inside (one plan of a sheet that holds several); coordinates stay the drawing's |
+| `extras` | `true` | also infer columns, glazing outside the walls as curtain walls, every furniture, sanitary or equipment block as an object where it is drawn, and the floor slab |
+| `objects` | `true` | `false` leaves furniture, plants and vehicles out (door leaves stay): a light model of the building |
+| `slab_seeds` | `null` | with `layers.slab_edges`: points in mm inside areas that are slab (a terrace, a balcony) |
 
 `InferOptions` in Python also takes `min_overlap` (150), `gap_min` (500), `gap_max` (4000) and
 `max_opening` (8000).
@@ -114,6 +123,7 @@ It returns `{"plan": ..., "report": ...}`; the plan is the PlanInput `build_plan
 | `assumptions` | units, snapped thicknesses, door leaves, cavity lines, default heights and sills, centre justification and brick, what is never inferred |
 | `issues` | free wall ends, closed gaps, three-wall nodes, thickness changes in line |
 | `ignored` | skipped entity types and furniture or other blocks |
+| `extras` | what `extras` found: columns, glazing, objects, the slab; with `slab_edges`, the faces added, the edge chains left open, the bridges, the seeds and the voids |
 
 ## Measured
 
@@ -156,6 +166,6 @@ It returns `{"plan": ..., "report": ...}`; the plan is the PlanInput `build_plan
   involves a curve.
 - **Rooms** are where their name is written, without a point-in-room check (a label drawn outside its room
   stays outside); names need two letters; an area must be written near the name.
-- **One drawing, one storey.** Stairs, slabs, columns, roofs, furniture and the site are not inferred.
-- **DWG** is not read in this version: save it as DXF.
+- **One drawing, one storey.** Stairs, roofs and the site are not inferred (`cad_hypotheses` does suggest stairs). Columns,
+  glazing, furniture blocks and the floor slab are, with `extras`.
 - **Imprecision.** Robust to 0.5 mm of endpoint noise, mostly to 1 mm, not to 2 mm.

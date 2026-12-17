@@ -21,7 +21,8 @@ class TestRubyKit < Minitest::Test
       RubyVM::InstructionSequence.compile(example)
     end
     assert_equal K::DOCS.size + 1, K.help.size
-    assert_operator K.help.sum(&:size), :<, 5000
+    assert_operator K.help.sum(&:size), :<, 2600, 'the list has to fit in an answer with room to spare'
+    assert_equal K.help(:walls) + K.help(:roof), K.help(:walls, 'roof')
     assert_match(/it has .*walls/, refusal { K.help(:wall) })
   end
 
@@ -56,5 +57,9 @@ class TestRubyKit < Minitest::Test
     assert_match(/a profile is a closed shape/, refusal { K.sweep([[0, 0], [1, 0]], [[0, 0], [1, 1]]) })
     assert_match(/kind is one of flat, gable, hip/, refusal { K.roof([[0, 0], [1, 0], [1, 1]], kind: 'dome') })
     assert_match(/2 risers or more/, refusal { K.stairs([0, 0], rise: 100) })
+    assert_match(/3 points, 2 heights/, refusal { K.railing([[0, 0], [1, 0], [2, 0]], z: [0, 1]) })
+    assert_match(/D open goes from 0 to 120/, refusal do
+      K.walls([{ path: [[0, 0], [4000, 0]], openings: [{ id: 'D', at: 1000, width: 900, height: 2100, open: 200 }] }])
+    end)
   end
 end

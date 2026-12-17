@@ -14,6 +14,7 @@ from mcp_types import CallToolResult, ToolAnnotations
 from pydantic import Field
 
 from . import cadread
+from .boxes import PlanBox
 from .feedback import text
 from .rubyrun import keep_alive
 
@@ -22,10 +23,7 @@ EXPECTED_S = 60.0  # the scale of the progress shown while a heavy drawing is re
 
 DrawingPath = Annotated[str, Field(min_length=1, description="a .dxf or .dwg")]
 Zone = Annotated[str | None, Field(description="id of one drawing of the sheet, from cad_overview (Z1...)")]
-Area = Annotated[
-    tuple[float, float, float, float] | None,
-    Field(description="[xmin, ymin, xmax, ymax], mm, as the image's ruler shows them"),
-]
+Area = PlanBox
 Layers = list[str] | None
 Units = Annotated[
     Literal["auto", "mm", "cm", "dm", "m", "in", "ft"],
@@ -116,10 +114,14 @@ def register(mcp: MCPServer, guard: Callable[..., Any]) -> None:
         hidden: Annotated[bool, Field(description="also layers that are off")] = False,
         limit: Annotated[int, Field(ge=1, le=1000)] = 80,
         offset: Annotated[int, Field(ge=0, description="next_offset of the page before")] = 0,
+        detail: Annotated[
+            bool, Field(description="whole outlines of hatches and long polylines; large, use with ids or a box")
+        ] = False,
         units: Units = "auto",
     ) -> CallToolResult:
         """The entities themselves with exact geometry in mm, those that pass every filter, grouped by layer, type and
-        block: the coordinates of a wall, an arc's centre and radius, where each door block stands."""
+        block: the coordinates of a wall, an arc's centre and radius, where each door block stands, its rotation in
+        degrees and whether it is mirrored."""
         got = await ask(
             "cad_query",
             "query",
@@ -136,6 +138,7 @@ def register(mcp: MCPServer, guard: Callable[..., Any]) -> None:
             hidden=hidden,
             limit=limit,
             offset=offset,
+            detail=detail,
             units=units,
         )
         return CallToolResult(content=[text(got)])

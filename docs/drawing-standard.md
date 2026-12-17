@@ -5,6 +5,10 @@ named layer can hand Plomada an exact building. No XDATA, no plug-in, no particu
 an entity is, the geometry says where. `build_from_autocad` reads the DXF (or DWG) and builds it in SketchUp;
 nothing is guessed, and what cannot be read is refused or skipped by name.
 
+Since 0.8 the tools this page names (`build_from_autocad`, `preview_plan`, `write_plan_dxf`) are in the `toolbox`: call
+them as `toolbox(name="build_from_autocad", arguments={...})`, or by their own name with `PLOMADA_TOOLS=all`. To understand
+a drawing without building it, read it with the `cad_` tools.
+
 This is one of three routes into a plan, and they mix freely in one drawing:
 
 | Route | Written by | Carries |
@@ -177,6 +181,7 @@ width 1500 (sill 900, height 1200) and the room ESTUDIO of 18.4 m².
   | `A-FLOR-STRS` | stair flights, nosings, the walking line with its arrow, SUBE |
   | `A-COLS`, `A-COLS-PATT` | column outlines and their hatch |
   | `A-FLOR-OTLN`, `A-FLOR-HRAL`, `A-FLOR-RAMP`, `A-PLNT`, `A-POOL` | slab edges and holes, railings, ramp edges, planters, pools |
+  | `A-FURN` | the outlines of the plan's `objects` (furniture and equipment as drawn blocks; their record is on `PLOMADA-OBJETO`) |
 
 - `records`: the 0.5 output, the records with both wall faces on `A-WALL-E-N`.
 - `layers`: this standard, with no XDATA at all, plus the same documentation. It reads the file back and returns

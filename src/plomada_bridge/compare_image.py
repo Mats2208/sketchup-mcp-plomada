@@ -10,6 +10,7 @@ from .compare import Result, parts
 from .contact import font, with_rulers
 
 GREY, BLUE, RED = (205, 205, 200), (30, 110, 220), (220, 50, 40)
+PALE_BLUE, PALE_RED = (165, 200, 240), (245, 180, 170)  # the same, of a detail
 AIR_MM = 800.0
 SMOOTH = 2  # drawn this many times larger, then reduced
 
@@ -38,6 +39,9 @@ def picture(res: Result, long_side: int = 1450) -> Image.Image:
         img.paste(colour, mask=mask)
 
     fill(res.model, GREY)
+    for shapes_of, colour in zip(res.pale, (PALE_BLUE, PALE_RED), strict=True):
+        for g in shapes_of:
+            fill(g, colour)
     for g in res.extra:
         fill(g, RED)
     for g in res.missing:
@@ -45,16 +49,18 @@ def picture(res: Result, long_side: int = 1450) -> Image.Image:
     for p in parts(res.ref):
         for ring in (p.exterior, *p.interiors) if p.geom_type == "Polygon" else (p,):
             d.line(px(ring.coords), fill=BLUE, width=SMOOTH)
-    number = font(15 * SMOOTH)
-    r = 12 * SMOOTH
     for row in res.differences:
         if "n" not in row:
             continue
+        small = row["kind"] == "detail"
+        r = (8 if small else 12) * SMOOTH
+        number = font((10 if small else 15) * SMOOTH)
         spot = px([row["at"]])[0]
         x = min(max(spot[0] + 26 * SMOOTH, r), w * SMOOTH - r)
         y = min(max(spot[1] - 26 * SMOOTH, r), h * SMOOTH - r)
         d.line([spot, (x, y)], fill=(0, 0, 0), width=SMOOTH)
-        d.ellipse([x - r, y - r, x + r, y + r], fill=(255, 235, 120), outline=(0, 0, 0), width=SMOOTH)
+        badge = (232, 232, 228) if small else (255, 235, 120)
+        d.ellipse([x - r, y - r, x + r, y + r], fill=badge, outline=(0, 0, 0), width=SMOOTH)
         d.text((x, y), str(row["n"]), fill=(0, 0, 0), font=number, anchor="mm")
     small = img.resize((w, h), Image.Resampling.LANCZOS)
     body = with_rulers(small, {"u": ["x", x0, x1], "v": ["y", y0, y1]})
@@ -63,7 +69,13 @@ def picture(res: Result, long_side: int = 1450) -> Image.Image:
     t = ImageDraw.Draw(out)
     f = font(13)
     x = 8.0
-    for colour, text in ((GREY, "model"), (BLUE, "drawing; solid: only drawn"), (RED, "only in the model")):
+    legend = (
+        (GREY, "model"),
+        (BLUE, "drawing; solid: only drawn"),
+        (RED, "only in the model"),
+        (PALE_RED, "pale, grey number: a detail"),
+    )
+    for colour, text in legend:
         t.rectangle([x, 6, x + 14, 18], fill=colour, outline=(90, 90, 90))
         t.text((x + 20, 4), text, fill=(30, 30, 30), font=f)
         x += 44 + t.textlength(text, font=f)
