@@ -132,6 +132,8 @@ module Plomada
           add(model, g, Geometry.prism_faces(ring, stem_top, z1), 'MAT_vegetacion')
         elsif TABLES.include?(cat)
           table(model, g, ring, z0, z1)
+        elsif cat == 'vehicle'
+          vehicle(model, g, ring, z0, z1)
         else
           mat = SANITARY.include?(cat) ? 'MAT_sanitario' : rec['material'] || 'MAT_mobiliario'
           add(model, g, Geometry.prism_faces(ring, z0, z1), mat)
@@ -154,6 +156,17 @@ module Plomada
           add(model, g, box(o, u, v, ua, ub, v0 + 40.0, v1 - 40.0, z0, z0 + t), 'MAT_metal')
           add(model, g, box(o, u, v, ua, ub, v0 + 40.0, v1 - 40.0, under - t, under), 'MAT_metal')
         end
+      end
+
+      # A vehicle (0.7.1), not a box: a body up to 60 % of its height on 150 mm of clearance, in the outline's
+      # own axes, and a glazed cabin over its middle half, set in from the sides.
+      def vehicle(model, g, ring, z0, z1)
+        u, v, o, (u0, u1, v0, v1) = axes(ring)
+        belt = z0 + ((z1 - z0) * 0.6)
+        len = u1 - u0
+        add(model, g, box(o, u, v, u0, u1, v0, v1, z0 + 150.0, belt), 'MAT_metal')
+        inset = [(v1 - v0) * 0.08, 60.0].max
+        add(model, g, box(o, u, v, u0 + (len * 0.28), u1 - (len * 0.22), v0 + inset, v1 - inset, belt, z1), 'MAT_vidrio')
       end
 
       # The outline's own axes: u along its longest edge, v across, origin and extents [u0, u1, v0, v1].

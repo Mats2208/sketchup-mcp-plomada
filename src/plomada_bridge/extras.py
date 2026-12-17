@@ -33,6 +33,8 @@ from ezdxf import path as ezpath
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 from shapely.ops import polygonize, unary_union
 
+from .planar import flatten
+
 Vec = tuple[float, float]
 Region = tuple[float, float, float, float]
 
@@ -47,6 +49,7 @@ OUTLINE_MAX_VERTS = 48
 VEG_TREE_MM = 3000.0  # a canopy this wide or wider is a tree
 VEG_BIG_TREE_MM = 5500.0
 VEG_TRUNK_CANOPY_MM = 4000.0  # canopy given to a lone trunk block
+VEG_MAX_ASPECT = 1.35  # a canopy is roughly round: a footprint longer than this times its width (a car) is not one
 TRUNK = re.compile(r"TRONCO|TRUNK", re.IGNORECASE)
 PALM = re.compile(r"PALM", re.IGNORECASE)
 SEATS = ("chair", "armchair", "sofa", "stool", "bench")
@@ -60,6 +63,11 @@ FIXED_BENCH_WIDTH = 650.0  # mm: narrower built-in pieces are benches
 FIXED_MAX_WIDTH = 2000.0  # mm: wider closed faces are zones or rugs, not furniture
 FIXED_GAP_MM = 15.0  # half the widest hairline gap closed between pieces of built-in furniture
 
+LINEWORK = ("LINE", "LWPOLYLINE", "POLYLINE", "ARC", "CIRCLE", "SPLINE", "ELLIPSE", "HATCH")
+SLAB_EDGE_GAP_MM = 130.0  # slab-edge lines whose ends miss by up to twice this (a wall's end cap) close a face
+SLAB_EDGE_BRIDGE_MM = 3000.0  # a slab edge that stops this close to another edge or the building is joined to it
+SLAB_EDGE_BRIDGE_MIN_CHAIN_MM = 5000.0  # only edge runs at least this long are bridged
+SLAB_PART_MIN_MM2 = 0.5e6  # faces smaller than this between slab-edge lines are hatching, not slab
 COLUMN_TOKENS = ("COLUMN", "COLUMNA", "PILAR", "PILLAR", "PILOTE", "STRUCT", "ESTRUCT")
 FURNITURE_TOKENS = ("MOBIL", "MUEBLE", "FURN", "EQUIP", "SANIT", "SANR", "ARTEF", "VEGET", "PLANT", "PAISAJ")
 SKIP_BLOCK = re.compile(
@@ -74,6 +82,13 @@ SKIP_BLOCK = re.compile(
 CATEGORIES: tuple[tuple[re.Pattern[str], str, float, float], ...] = tuple(
     (re.compile(p, re.IGNORECASE), cat, h, z)
     for p, cat, h, z in (
+        (
+            r"COCHE|\bAUTO\b|AUTOM[OÓ]VIL|^CAR\b|\bCAR[_ \-]|CARRO\b|VEHIC|\bSUV\b|PICK.?UP|CAMIONETA|CAMI[OÓ]N|"
+            r"TRUCK|\bVAN\b|\bMOTO|MOTORCYCLE|BICI|BIKE|BICYCLE",
+            "vehicle",
+            1500.0,
+            0.0,
+        ),
         (r"POTTERY|TORNO|KILN|HORNO", "equipment", 800.0, 0.0),
         (r"CORTINA|CURTAIN|MAMPARA|PARTITION|BIOMBO", "partition", 2400.0, 0.0),
         (r"BUTACA|ARMCHAIR|SILLON|SILLÓN|LOVESAC|PUFF|POUF|BEANBAG", "armchair", 850.0, 0.0),
@@ -122,6 +137,8 @@ class ExtrasOptions:
     ignore: list[str] | None = None
     doors: list[str] | None = None
     door_points: list[tuple[float, float]] = field(default_factory=list)  # mm, doors already set in walls
+    slab_edges: list[str] | None = None  # 0.7.1: layers drawing the slab's edges (balconies, cantilevers)
+    slab_seeds: list[tuple[float, float]] = field(default_factory=list)  # 0.7.1: mm, points inside slab areas
 
 
 @dataclass
@@ -276,6 +293,8 @@ class _Extractor:
 
     def run(self) -> Extras:
         column_ents, glass, objects, fixed, loose, doors = [], [], [], [], [], []
+        self.edge_segs: list[tuple[Vec, Vec]] = []
+        self.glass_arcs: list[tuple[float, float, float, float, float]] = []  # cx, cy, r, a0, a1 (drawing units)
         for e in self.entities:
             layer = e.dxf.get("layer", "0")
             if self.ignored(layer):
@@ -287,19 +306,14 @@ class _Extractor:
             elif self.is_column_layer(layer) or (kind == "INSERT" and _has_token(name, COLUMN_TOKENS)):
                 column_ents.append(e)
             elif self.is_window_layer(layer):
-                glass.extend(segments(e))
+                straight, arcs = _glass_pieces(e)  # 0.7.1: curved glazing kept as arcs, not cut into ticks
+                glass.extend(straight)
+                self.glass_arcs.extend(arcs)
             elif kind == "INSERT" and (self.is_furniture_layer(layer) or _category(name, layer)[0] != "furniture"):
                 objects.append(e)
-            elif kind in (
-                "LINE",
-                "LWPOLYLINE",
-                "POLYLINE",
-                "ARC",
-                "CIRCLE",
-                "SPLINE",
-                "ELLIPSE",
-                "HATCH",
-            ) and self.is_furniture_layer(layer):
+            elif kind in LINEWORK and _match(layer, self.o.slab_edges):
+                self.edge_segs.extend((self.mm(a), self.mm(b)) for a, b, _ in segments(e))
+            elif kind in LINEWORK and self.is_furniture_layer(layer):
                 if FIXED_LAYER.search(layer):
                     fixed.extend(segments(e))
                 elif LOOSE_LAYER.search(layer):  # a projections layer mapped for its blocks draws arrows too
@@ -344,7 +358,7 @@ class _Extractor:
     def _wall_bands(self) -> Any:
         bands = []
         for w in self.walls:
-            axis = [(v[0], v[1]) for v in w["axis"]]
+            axis = flatten(w["axis"], bool(w.get("closed")))  # 0.7.1: arcs kept, not cut to their chords
             if w.get("closed"):
                 axis.append(axis[0])
             if len(axis) >= 2:
@@ -406,11 +420,56 @@ class _Extractor:
                     "path": [[_r(p0[0]), _r(p0[1])], [_r(p1[0]), _r(p1[1])]],
                 }
             )
+        i = self.curved_glazing(bands, i)
         if self.out.curtain_walls:
             self.out.report["assumptions"].append(
                 "glazing outside the walls read as full-height curtain walls (sill 0, head at the storey height, "
                 "mullions every 1200 mm): set sill, head and mullion_spacing where the drawing means a window band"
             )
+
+    def curved_glazing(self, bands: Any, i: int) -> int:
+        """0.7.1: concentric glazing arcs (a glass drawn as two or three arcs) become one curved curtain wall on
+        their mean radius, over the union of their sweeps, split into pieces of at most 180 degrees."""
+        arcs = []
+        for cx, cy, r, a0, a1 in self.glass_arcs:
+            c = self.mm((cx, cy))
+            rr = r * self.k
+            sweep = (a1 - a0) % (2 * math.pi) or 2 * math.pi
+            if rr * sweep < 600.0:
+                continue
+            mid = a0 + sweep / 2.0
+            pm = (c[0] + rr * math.cos(mid), c[1] + rr * math.sin(mid))
+            if bands is not None and bands.contains(Point(pm)):
+                continue  # inside a wall: an opening already
+            arcs.append([c, rr, a0, sweep])
+        used = [False] * len(arcs)
+        for k, (c, rr, a0, sweep) in enumerate(arcs):
+            if used[k]:
+                continue
+            used[k] = True
+            radii, lo, hi = [rr], a0, a0 + sweep
+            for j in range(k + 1, len(arcs)):
+                c2, r2, b0, s2 = arcs[j]
+                if used[j] or math.dist(c, c2) > GLASS_BAND_MM or abs(r2 - rr) > GLASS_BAND_MM:
+                    continue
+                b0 = lo + ((b0 - lo) % (2 * math.pi))
+                if b0 <= hi + 0.05 and b0 + s2 >= lo - 0.05:
+                    used[j] = True
+                    radii.append(r2)
+                    lo, hi = min(lo, b0), max(hi, b0 + s2)
+            r = (min(radii) + max(radii)) / 2.0
+            total = min(hi - lo, 2 * math.pi)
+            pieces = max(1, math.ceil(total / math.pi - 1e-9))
+            step = total / pieces
+            path = []
+            for p in range(pieces):
+                a = lo + p * step
+                path.append([_r(c[0] + r * math.cos(a)), _r(c[1] + r * math.sin(a)), round(math.tan(step / 4.0), 6)])
+            a = lo + total
+            path.append([_r(c[0] + r * math.cos(a)), _r(c[1] + r * math.sin(a))])
+            i += 1
+            self.out.curtain_walls.append({"v": 1, "kind": "curtain_wall", "id": f"CW{i}", "path": path})
+        return i
 
     # objects
 
@@ -694,8 +753,19 @@ class _Extractor:
                 o["id"] in self.organic
                 and o.get("category") in ("furniture", "fixed")
                 and (_size(o) >= VEG_TREE_MM or _has_token(o.get("layer", ""), ("VEGET", "PLANT", "PAISAJ", "JARDIN")))
+                and _aspect(o) <= VEG_MAX_ASPECT
             )
         ]
+        # a detailed elongated block of no known kind, the size of a car, is a vehicle, never a canopy
+        for o in self.out.objects:
+            if (
+                o["id"] in self.organic
+                and o.get("category") in ("furniture", "fixed")
+                and _aspect(o) > VEG_MAX_ASPECT
+                and 3500.0 <= _size(o) <= 13000.0
+                and not _has_token(o.get("layer", ""), ("VEGET", "PLANT", "PAISAJ", "JARDIN"))
+            ):
+                o.update(category="vehicle", height=1500.0, z=0.0)
         if not veg:
             return
         shapes = {o["id"]: Polygon(o["outline"]) for o in veg}
@@ -886,7 +956,7 @@ class _Extractor:
     def slab(self) -> None:
         parts = []
         for w in self.walls:
-            axis = [(v[0], v[1]) for v in w["axis"]]
+            axis = flatten(w["axis"], bool(w.get("closed")))  # 0.7.1: arcs kept, not cut to their chords
             if w.get("closed"):
                 axis.append(axis[0])
             if len(axis) >= 2:
@@ -894,7 +964,7 @@ class _Extractor:
         for c in self.out.columns:
             parts.append(Polygon(c["outline"]))
         for cw in self.out.curtain_walls:
-            parts.append(LineString(cw["path"]).buffer(60.0, cap_style=2))
+            parts.append(LineString(flatten(cw["path"], False)).buffer(60.0, cap_style=2))  # 0.7.1: curved glass
         if not parts:
             return
         u = unary_union(parts).buffer(SLAB_CLOSE_MM, join_style=2).buffer(-SLAB_CLOSE_MM, join_style=2)
@@ -902,14 +972,215 @@ class _Extractor:
         if not polys:
             return
         main = Polygon(polys[0].exterior)
+        voids: list[Polygon] = []
+        if self.edge_segs:
+            main, voids = self.slab_from_edges(main)
         ring = _ring(main, tol=25.0, max_verts=200)
         if ring and main.area > 4e6:
-            self.out.slabs.append({"v": 1, "kind": "slab", "id": "LOSA", "outline": ring, "thickness": 150.0})
+            rec: dict[str, Any] = {"v": 1, "kind": "slab", "id": "LOSA", "outline": ring, "thickness": 150.0}
+            holes = [h for h in (_ring(v, tol=10.0) for v in voids if main.contains(v.representative_point())) if h]
+            if holes:
+                rec["holes"] = holes
+            self.out.slabs.append(rec)
             self.out.report["slab"] = True
             self.out.report["assumptions"].append(
                 f"floor slab: the outline around the walls, columns and glazing with gaps under "
                 f"{SLAB_CLOSE_MM / 1000:g} m closed ({main.area / 1e6:.0f} m²); check it against the drawing"
             )
+
+    def slab_from_edges(self, building: Polygon) -> tuple[Polygon, list[Polygon]]:
+        """0.7.1: the slab drawn by its edges. The faces the slab-edge lines close against the building's outline
+        (balconies, cantilevers, a rounded corner) join the slab; gaps up to 2 x SLAB_EDGE_GAP_MM between lines
+        are closed. Every face added is reported with its area and centre, and every edge line that closes nothing
+        is reported as an open chain, so what the drawing leaves open is checked, never silently dropped."""
+        g = SLAB_EDGE_GAP_MM
+        lines = [LineString([a, b]) for a, b in self.edge_segs if math.dist(a, b) > 1.0]
+        bridges = _bridges(lines, building)  # 0.7.1: an edge that stops short of another is joined to it
+        lines = lines + bridges
+        net = unary_union([ln.buffer(g, cap_style=1) for ln in lines] + [building.exterior.buffer(g)])
+        faces = []
+        for poly in _polys(net):
+            for hole in poly.interiors:
+                f = Polygon(hole).buffer(g, join_style=2)
+                if f.area >= SLAB_PART_MIN_MM2:
+                    faces.append(f)
+        inside = building.buffer(-g)
+        voids = _crossed_voids(lines, building)
+        outside = [
+            f
+            for f in faces
+            if not inside.contains(f.representative_point())  # rooms are slab already
+            and not any(v.buffer(g).contains(f) for v in voids)
+        ]
+        # a face joins when it touches the building or a face already joined (a balcony beyond its edge band)
+        parts: list[Polygon] = []
+        grown = building
+        changed = True
+        while changed:
+            changed = False
+            for f in outside:
+                if f not in parts and f.distance(grown) < 2.0 * g:
+                    parts.append(f)
+                    grown = unary_union([grown, f])
+                    changed = True
+        # 0.7.1: seed points, as a draughtsman picks a hatch's inner point: the smallest closed face around each
+        # seed joins the slab whatever its neighbours; a seed inside no closed face is reported, never guessed
+        seeded, unseeded = [], []
+        for sx, sy in self.o.slab_seeds:
+            pt = Point(sx, sy)
+            around = [f for f in faces if f.contains(pt)]
+            if around:
+                f = min(around, key=lambda q: q.area)
+                seeded.append(f)
+                if f not in parts:
+                    parts.append(f)
+            elif not building.contains(pt):
+                unseeded.append([_r(sx), _r(sy)])
+        slab = unary_union([building, *parts]) if parts else building
+        if not isinstance(slab, Polygon):  # a seeded face apart from the rest: joined across the gap
+            slab = slab.buffer(4.0 * g, join_style=2).buffer(-4.0 * g, join_style=2)
+        slab = max(_polys(slab), key=lambda p: p.area) if not isinstance(slab, Polygon) else slab
+        used = unary_union([p.boundary.buffer(g * 2) for p in parts]) if parts else None
+        open_chains = []
+        merged = unary_union(lines)
+        chains = list(getattr(merged, "geoms", [merged]))
+        try:
+            from shapely.ops import linemerge
+
+            chains = list(getattr(linemerge(merged), "geoms", [linemerge(merged)]))
+        except Exception:
+            pass
+        for c in chains:
+            if c.length < 1000.0 or (used is not None and used.contains(c)) or building.buffer(g * 2).contains(c):
+                continue
+            a, b = c.coords[0], c.coords[-1]
+            open_chains.append({"length": _r(c.length), "from": [_r(a[0]), _r(a[1])], "to": [_r(b[0]), _r(b[1])]})
+        open_chains.sort(key=lambda d: -d["length"])
+        self.out.report["slab_edges"] = {
+            "parts_added": [
+                {"area_m2": round(p.area / 1e6, 2), "at": [_r(p.centroid.x), _r(p.centroid.y)]} for p in parts
+            ],
+            "open_chains": open_chains[:40],
+            "bridges": [
+                {
+                    "length": _r(b.length),
+                    "from": [_r(b.coords[0][0]), _r(b.coords[0][1])],
+                    "to": [_r(b.coords[-1][0]), _r(b.coords[-1][1])],
+                }
+                for b in bridges
+            ],
+            "seeds": {
+                "joined": [
+                    {"area_m2": round(f.area / 1e6, 2), "at": [_r(f.centroid.x), _r(f.centroid.y)]} for f in seeded
+                ],
+                "inside_no_closed_face": unseeded,
+            },
+            "voids": [{"area_m2": round(v.area / 1e6, 2), "at": [_r(v.centroid.x), _r(v.centroid.y)]} for v in voids],
+        }
+        self.out.report["assumptions"].append(
+            f"slab edges: {len(parts)} face(s) closed by the slab-edge lines added to the slab "
+            f"({sum(p.area for p in parts) / 1e6:.1f} m²); {len(open_chains)} edge chain(s) close nothing and are "
+            "listed in extras.slab_edges.open_chains: check them against the drawing (an edge of the floor below, "
+            "a canopy, or a slab edge left open by the drawing)"
+        )
+        if voids:
+            self.out.report["assumptions"].append(
+                f"slab voids: {len(voids)} rectangle(s) crossed by both diagonals on the slab-edge layer (the "
+                "drawing's sign for a void, a double height) cut as holes in the slab"
+            )
+        return Polygon(slab.exterior), voids
+
+
+def _bridges(lines: list[LineString], building: Polygon) -> list[LineString]:
+    """0.7.1: slab edges drawn as chains that stop short: each free end (touching no other line) within
+    SLAB_EDGE_BRIDGE_MM of another chain or of the building's outline gets a straight bridge to the nearest point
+    there, the way a draughtsman closes an edge left open. Every bridge is reported."""
+    from shapely.ops import linemerge, nearest_points
+
+    merged = linemerge(unary_union(lines))
+    chains = [c for c in getattr(merged, "geoms", [merged]) if c.length > 1.0]
+    outline = building.exterior
+    out: list[LineString] = []
+    for i, c in enumerate(chains):
+        if c.length < SLAB_EDGE_BRIDGE_MIN_CHAIN_MM:
+            continue  # short pieces (ticks, band ends, symbols) are never bridged: only a real edge run is
+        others = unary_union([outline, *(o for j, o in enumerate(chains) if j != i)])
+        for end in (Point(c.coords[0]), Point(c.coords[-1])):
+            if c.is_ring or others.distance(end) <= 2.0 * SLAB_EDGE_GAP_MM:
+                continue  # already touches something
+            d = others.distance(end)
+            if d <= SLAB_EDGE_BRIDGE_MM:
+                _, q = nearest_points(end, others)
+                out.append(LineString([end, q]))
+    return out
+
+
+def _glass_pieces(e: Any) -> tuple[list[tuple[Vec, Vec, str]], list[tuple[float, float, float, float, float]]]:
+    """0.7.1: a glazing entity as straight pieces and arcs (cx, cy, r, a0, a1 in radians, counter-clockwise, drawing
+    units). ARCs and polyline segments with a bulge stay arcs; everything else is flattened as before."""
+    kind = e.dxftype()
+    layer = e.dxf.get("layer", "0")
+    if kind == "ARC":
+        c = e.dxf.center
+        return [], [
+            (
+                float(c.x),
+                float(c.y),
+                float(e.dxf.radius),
+                math.radians(e.dxf.start_angle),
+                math.radians(e.dxf.end_angle),
+            )
+        ]
+    if kind == "LWPOLYLINE":
+        pts = list(e.get_points("xyb"))
+        if e.closed:
+            pts.append(pts[0])
+        straight, arcs = [], []
+        for (x0, y0, b), (x1, y1, _) in itertools.pairwise(pts):
+            if abs(b) < 1e-9:
+                if (x0, y0) != (x1, y1):
+                    straight.append(((x0, y0), (x1, y1), layer))
+                continue
+            chord = math.dist((x0, y0), (x1, y1))
+            if chord == 0:
+                continue
+            sweep = 4.0 * math.atan(b)
+            r = chord / (2.0 * math.sin(abs(sweep) / 2.0))
+            cx, cy = _bulge_centre((x0, y0), (x1, y1), b)
+            a_start = math.atan2(y0 - cy, x0 - cx)
+            a_end = math.atan2(y1 - cy, x1 - cx)
+            arcs.append((cx, cy, r, a_start, a_end) if b > 0 else (cx, cy, r, a_end, a_start))
+        return straight, arcs
+    return segments(e), []
+
+
+def _bulge_centre(p0: Vec, p1: Vec, bulge: float) -> Vec:
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    chord = math.hypot(dx, dy)
+    off = (chord / 2.0) * (1.0 - bulge * bulge) / (2.0 * bulge)
+    return (p0[0] + p1[0]) / 2.0 - dy / chord * off, (p0[1] + p1[1]) / 2.0 + dx / chord * off
+
+
+def _crossed_voids(lines: list[LineString], building: Polygon) -> list[Polygon]:
+    """0.7.1: rectangles drawn with both diagonals (the sign for a void) inside the building: the diagonals
+    split each into four triangles meeting at its centre, whose union is the rectangle."""
+    faces = [f for f in polygonize(unary_union(lines)) if len(f.exterior.coords) == 4 and f.area >= 0.2e6]
+    by_apex: dict[tuple[int, int], list[Polygon]] = {}
+    for t in faces:
+        for c in t.exterior.coords[:3]:
+            by_apex.setdefault((round(c[0] / 20.0), round(c[1] / 20.0)), []).append(t)
+    voids: list[Polygon] = []
+    for ts in by_apex.values():
+        if len(ts) != 4:
+            continue
+        u = unary_union(ts)
+        if not isinstance(u, Polygon) or u.area < 1e6 or not building.contains(u.representative_point()):
+            continue
+        if u.minimum_rotated_rectangle.area - u.area > 0.03 * u.area:
+            continue
+        if not any(v.equals_exact(u, 1.0) or v.intersects(u.buffer(-10)) for v in voids):
+            voids.append(Polygon(u.exterior))
+    return voids
 
 
 def extract_extras(entities: list[Any], k: float, opts: ExtrasOptions, walls: list[dict[str, Any]]) -> Extras:
@@ -999,6 +1270,19 @@ def _size(o: dict[str, Any]) -> float:
     return max(max(xs) - min(xs), max(ys) - min(ys))
 
 
+def _aspect(o: dict[str, Any]) -> float:
+    """Long side over short side of an object's footprint (its minimum rotated rectangle); 1 for a round one."""
+    try:
+        xy = list(Polygon(o["outline"]).minimum_rotated_rectangle.exterior.coords)
+    except Exception:
+        return 1.0
+    if len(xy) < 4:
+        return 1.0
+    a, b = math.dist(xy[0], xy[1]), math.dist(xy[1], xy[2])
+    lo, hi = min(a, b), max(a, b)
+    return hi / lo if lo > 1e-6 else math.inf
+
+
 def _long_side(poly: Polygon) -> float:
     xy = list(poly.minimum_rotated_rectangle.exterior.coords)
     return max(math.dist(xy[0], xy[1]), math.dist(xy[1], xy[2]))
@@ -1042,8 +1326,13 @@ def _polys(g: Any) -> list[Polygon]:
     return []
 
 
-def _ring(poly: Polygon, tol: float = 2.0, max_verts: int = 200) -> list[list[float]] | None:
-    p = poly
+def _ring(poly: Polygon, tol: float = 2.0, max_verts: int = 200, _depth: int = 0) -> list[list[float]] | None:
+    """The polygon's outer ring as [[x, y], ...] mm, simplified to at most max_verts. 0.7.1: always a simple ring
+    (an outline touching itself, a planter tangent to the slab edge, is fused at the touch point first), since the
+    builder cannot build a ring that crosses itself."""
+    p = poly if poly.is_valid else _largest(poly.buffer(0))
+    if p is None:
+        return None
     t = tol
     while True:
         s = p.simplify(t, preserve_topology=True)
@@ -1061,7 +1350,17 @@ def _ring(poly: Polygon, tol: float = 2.0, max_verts: int = 200) -> list[list[fl
         out.append([_r(x), _r(y)])
     if len(out) >= 2 and math.dist(out[0], out[-1]) < 1.0:
         out.pop()
-    return out if len(out) >= 3 else None
+    if len(out) < 3:
+        return None
+    if not Polygon(out).is_valid and _depth < 2:
+        fused = _largest(Polygon(out).buffer(0).buffer(20.0, join_style=2).buffer(-20.0, join_style=2))
+        return _ring(fused, tol, max_verts, _depth + 1) if fused is not None else None
+    return out
+
+
+def _largest(g: Any) -> Polygon | None:
+    polys = [q for q in getattr(g, "geoms", [g]) if isinstance(q, Polygon) and not q.is_empty]
+    return Polygon(max(polys, key=lambda q: q.area).exterior) if polys else None
 
 
 def _merge_groups(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:

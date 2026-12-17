@@ -65,6 +65,21 @@ def station(vertices: Vertices, closed: bool, s: float, after: bool = True) -> t
     return (vertices[0][0], vertices[0][1]), (1.0, 0.0)
 
 
+def flatten(vertices: Vertices, closed: bool, step: float = 150.0) -> list[tuple[float, float]]:
+    """0.7.1: the polyline as points, each arc cut into pieces of at most `step` mm (straight segments keep their
+    two ends). A closed polyline does not repeat its first point."""
+    out: list[tuple[float, float]] = []
+    for p0, p1, b in segments(vertices, closed):
+        out.append((float(p0[0]), float(p0[1])))
+        if abs(b) > 1e-12:
+            n = segment_length(p0, p1, b)
+            pieces = max(2, math.ceil(n / step))
+            out.extend(on_segment(p0, p1, b, n * i / pieces)[0] for i in range(1, pieces))
+    if not closed and vertices:
+        out.append((float(vertices[-1][0]), float(vertices[-1][1])))
+    return out
+
+
 def point_at(vertices: Vertices, closed: bool, s: float) -> tuple[float, float]:
     """The point at arc length s along the polyline (clamped to its ends)."""
     segs = segments(vertices, closed)

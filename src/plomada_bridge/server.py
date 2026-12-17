@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import functools
+import json
 import shutil
 import tempfile
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -27,9 +30,11 @@ from .config import BridgeConfig, load_config
 from .connection import SketchUpClient
 from .dxf import DxfPlanError, load_drawing, read_plan
 from .dxfwrite import build_doc, write_plan
-from .errors import NOT_RESPONDING, BridgeError, NotResponding, describe
+from .errors import NOT_RESPONDING, BridgeError, NotResponding, Unreachable, describe
 from .extras import check_region, in_region, underlay_segments
-from .infer import UNIT_MM, InferError, InferOptions, LayerRoles, infer_plan
+from .infer import UNIT_MM, InferError, InferOptions, LayerRoles
+from .instances import list_instances, pick
+from .levels import read_levels
 from .models import (
     ELEVATION_MAX_MM,
     ELEVATION_MIN_MM,
@@ -55,10 +60,11 @@ from .models import (
     describe_error,
 )
 from .preview import PreviewError, render, save
-from .repair import MAX_REPAIRS, repair_overlap
+from .repair import MAX_REPAIRS, merge_through, repair_overlap
 from .revit_plan import HORIZUN_SCHEMA_VERSION, RevitStorey, plan_to_revit
 from .skpversion import SkpVersionError, convert, target_build
 from .stack import align_offset, centres
+from .worker import run_infer
 
 INSTRUCTIONS = """\
 Plomada models architecture inside a running SketchUp (2025 on Windows, 2026 on macOS) from plans drawn in any CAD.
@@ -233,11 +239,37 @@ class Bridge:
         self.config = config or load_config()
         self.client = SketchUpClient(self.config)
 
+    async def use_port(self, port: int) -> None:
+        """0.7.1: talk to the SketchUp on this port from now on."""
+        old = self.client
+        self.config = replace(self.config, port=port)
+        self.client = SketchUpClient(self.config)
+        with contextlib.suppress(Exception):
+            await old.close()
+
+    async def _only_other(self) -> bool:
+        """0.7.1: when the SketchUp in use is gone and exactly one other runs, switch to it (nothing was sent, so
+        nothing can run twice). With several, the call fails and names them: never guess which file to edit."""
+        alive = await list_instances(self.config, self.config.port)
+        others = [i for i in alive if i["port"] != self.config.port]
+        if len(alive) == 1 and others:
+            await self.use_port(others[0]["port"])
+            return True
+        if len(others) > 1:
+            names = ", ".join(f"{i['model_title'] or '(sin título)'} (port {i['port']})" for i in others)
+            raise Unreachable(f"the SketchUp in use is gone; several others run: {names}. Call use_sketchup")
+        return False
+
     async def read(
         self, tool: str, method: str, params: dict[str, Any] | None = None, timeout: float | None = None
     ) -> Any:
         try:
-            return await self.client.call(method, params or {}, read_only=True, timeout=timeout)
+            try:
+                return await self.client.call(method, params or {}, read_only=True, timeout=timeout)
+            except Unreachable:
+                if not await self._only_other():
+                    raise
+                return await self.client.call(method, params or {}, read_only=True, timeout=timeout)
         except BridgeError as err:
             raise ToolError(describe(err, tool)) from None
 
@@ -253,7 +285,7 @@ class Bridge:
             if ctx is not None:
                 await ctx.report_progress(done, total, message)
 
-        try:
+        async def send() -> Any:
             return await self.client.call(
                 method,
                 params,
@@ -261,6 +293,14 @@ class Bridge:
                 deadline_ms=deadline_ms or self.config.default_deadline_ms,
                 on_progress=progress,
             )
+
+        try:
+            try:
+                return await send()
+            except Unreachable:  # refused before anything was sent: safe to send again elsewhere
+                if not await self._only_other():
+                    raise
+                return await send()
         except BridgeError as err:
             raise ToolError(describe(err, tool)) from None
 
@@ -316,15 +356,25 @@ async def build_repaired(
 ) -> dict[str, Any]:
     """build_plan, fixing each junction SketchUp refuses (repair.py) and trying again. A refusal leaves the model
     untouched (the plan is solved before anything is built), so a retry is safe."""
-    repairs: list[str] = []
+    # 0.7.1: walls drawn in two pieces either side of the wall they cross are joined first
+    wire, repairs = merge_through(wire)
+    seen = {json.dumps(wire, sort_keys=True)}
     for _ in range(MAX_REPAIRS + 1):
         try:
             result = await b.mutate("build_plan", "build_plan", {"plan": wire, "options": opts}, ctx, deadline_ms)
         except ToolError as exc:
             fixed = repair_overlap(wire, str(exc)) if "-32004" in str(exc) else None
+            if fixed is not None:
+                key = json.dumps(fixed[0], sort_keys=True)
+                if key in seen:  # the fix gives back a plan already refused: stop instead of looping
+                    fixed = None
+                else:
+                    seen.add(key)
             if fixed is None:
                 if repairs:
-                    raise ToolError(f"{exc} (after {len(repairs)} repairs: {'; '.join(repairs)})") from None
+                    raise ToolError(
+                        f"{exc} (no repair changes this junction; after {len(repairs)} repairs: {'; '.join(repairs)})"
+                    ) from None
                 raise
             wire, how = fixed
             repairs.append(how)
@@ -448,6 +498,57 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
 
     @mcp.tool(annotations=READ)
     @exact_errors
+    async def sketchup_instances() -> dict[str, Any]:
+        """0.7.1: every SketchUp running with Plomada (several can be open, each on its own port): port, pid, the
+        file it has open (model_title, model_path) and which one the tools use now (in_use). Pick another with
+        use_sketchup."""
+        found = await list_instances(b.config, b.config.port)
+        return {"instances": found, "in_use_port": b.config.port}
+
+    @mcp.tool(annotations=_mut(destructive=False, idempotent=True))
+    @exact_errors
+    async def use_sketchup(
+        which: Annotated[
+            str,
+            Field(min_length=1, description="a port, a pid, or part of the open file's name or path (one match)"),
+        ],
+    ) -> dict[str, Any]:
+        """0.7.1: make every tool talk to this SketchUp from now on (see sketchup_instances). Changes nothing in
+        any model."""
+        found = await list_instances(b.config, b.config.port)
+        hit = pick(found, which)
+        if hit is None:
+            names = "; ".join(f"port {i['port']}: {i['model_title'] or '(sin título)'}" for i in found) or "none"
+            raise ToolError(
+                f"use_sketchup refused its input (-32004): {which!r} names no single SketchUp. Open: {names}"
+            )
+        await b.use_port(hit["port"])
+        return {"in_use": hit}
+
+    @mcp.tool(annotations=READ)
+    @exact_errors
+    async def levels_from_dxf(
+        path: Annotated[str, Field(min_length=1, description="a DXF or DWG holding sections or elevations")],
+        region: Annotated[
+            tuple[float, float, float, float] | None,
+            Field(description="[xmin, ymin, xmax, ymax] in DRAWING units: only the marks inside (one section)"),
+        ] = None,
+    ) -> dict[str, Any]:
+        """0.7.1: the levels written on the drawing's sections and elevations (+6.01, -1.74, ±0.00, NPT +1.26),
+        clustered and sorted, with how many marks repeat each and the rise between consecutive levels. Read them
+        before building a sheet's floors: each storey's elevation is its floor level, its height the rise to the
+        next floor. Reads the file only; SketchUp is not involved."""
+        try:
+            region = check_region(region)
+        except ValueError as exc:
+            raise ToolError(f"levels_from_dxf refused its input (-32004): {exc}. Fix it and call again.") from None
+        try:
+            return await asyncio.to_thread(read_levels, path, region)
+        except DxfPlanError as exc:
+            raise ToolError(f"levels_from_dxf refused its input (-32004): {exc}. Fix it and call again.") from None
+
+    @mcp.tool(annotations=READ)
+    @exact_errors
     async def plan_from_dxf(
         path: Annotated[str, Field(min_length=1, description="an ordinary DXF or DWG: linework, no records")],
         layers: Annotated[
@@ -486,6 +587,21 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
                 "walls, every furniture/sanitary/equipment block as an object where it is drawn, and the floor slab"
             ),
         ] = True,
+        objects: Annotated[
+            bool,
+            Field(
+                description="0.7.1: false leaves furniture, plants and vehicles out (door leaves stay): a light model "
+                "of the building itself, as an architect models it; true places every block as an object"
+            ),
+        ] = True,
+        slab_seeds: Annotated[
+            list[tuple[float, float]] | None,
+            Field(
+                description="0.7.1, with layers.slab_edges: points in mm (plan coordinates) inside areas that are slab "
+                "(a garden terrace, a balcony), as a hatch's pick points: the closed face around each joins the slab; "
+                "a point inside no closed face is listed in extras.slab_edges.seeds"
+            ),
+        ] = None,
     ) -> dict[str, Any]:
         """Infers a DRAFT plan from an ordinary architectural DXF (an architect's drawing or any AutoCAD
         linework: walls as parallel lines, outlines or hatches, doors as leaf and swing arc or blocks, windows
@@ -515,14 +631,16 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
             window_height=window_height,
             region=region,
             extras=extras,
+            objects=objects,
+            slab_seeds=[tuple(p) for p in slab_seeds or []],
         )
         try:
-            result = await asyncio.to_thread(infer_plan, path, opts)
+            # 0.7.1: a child process, so cancelling the call stops the read (a thread could not be stopped)
+            return await run_infer(path, opts)
         except InferError as exc:
             raise ToolError(
                 f"plan_from_dxf refused its input (-32004): {exc}. Fix the DXF or the call and try again."
             ) from None
-        return result.wire()
 
     # --- the flagship -----------------------------------------------------------------------
 

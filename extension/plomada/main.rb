@@ -31,11 +31,32 @@ module Plomada
 
         @token = Auth.load_or_create_token
         s = settings
-        registry = Handlers.install(Registry.new)
-        @server = Server.new(
-          registry: registry, token: @token,
+        # 0.7.1: several SketchUps at once: a port another one holds moves this one to the next free port
+        tries = s.port_from_env? ? 1 : CONFIG[:port_tries]
+        ports = (0...tries).map { |i| s.port + i }.select { |p| p <= CONFIG[:port_range][1] }
+        ports.each_with_index do |port, i|
+          @server = build_server(s, port).start
+          break
+        rescue Errno::EADDRINUSE, Errno::EACCES
+          raise if i == ports.size - 1
+        end
+        write_endpoint(@server.port)
+        @last_error = nil
+        s.warnings.each { |w| puts "[Plomada] #{w}" }
+        puts "[Plomada] #{VERSION} listening on #{CONFIG[:host]}:#{@server.port} (token in #{Paths.token_path})"
+        @server
+      rescue StandardError => e
+        @server = nil
+        @last_error = "#{e.class}: #{e.message}"
+        puts "[Plomada] could not start: #{@last_error}"
+        nil
+      end
+
+      def build_server(s, port)
+        Server.new(
+          registry: Handlers.install(Registry.new), token: @token,
           deps: {
-            listen: ->(host, port) { TCPServer.new(host, port) },
+            listen: ->(h, p) { TCPServer.new(h, p) },
             scheduler: TimerScheduler.new,
             model: -> { Sketchup.active_model },
             undo: ->(_model) { Sketchup.undo },
@@ -46,25 +67,18 @@ module Plomada
             info: { 'sketchup_version' => Sketchup.version, 'ruby_version' => RUBY_VERSION,
                     'token_path' => Paths.token_path },
             allow_ruby: -> { Settings.new(Sketchup).allow_ruby? },
-            port: s.port,
+            port: port,
             tick_busy_ms: s.tick_ms
           }
-        ).start
-        write_endpoint(s.port)
-        @last_error = nil
-        s.warnings.each { |w| puts "[Plomada] #{w}" }
-        puts "[Plomada] #{VERSION} listening on #{CONFIG[:host]}:#{s.port} (token in #{Paths.token_path})"
-        @server
-      rescue StandardError => e
-        @server = nil
-        @last_error = "#{e.class}: #{e.message}"
-        puts "[Plomada] could not start: #{@last_error}"
-        nil
+        )
       end
 
       def stop
         @server&.stop
         @server = nil
+        File.delete(Paths.instance_path) if File.exist?(Paths.instance_path)
+      rescue SystemCallError
+        nil
       end
 
       def restart
@@ -76,6 +90,9 @@ module Plomada
         info = { 'host' => CONFIG[:host], 'port' => port, 'protocol' => CONFIG[:protocol],
                  'server_version' => VERSION, 'pid' => Process.pid }
         Auth.write_atomically(Paths.endpoint_path, JSON.generate(info))
+        # 0.7.1: this SketchUp's own entry, beside the others'; the bridge lists them and picks one
+        Dir.mkdir(Paths.instances_dir) unless Dir.exist?(Paths.instances_dir)
+        Auth.write_atomically(Paths.instance_path, JSON.generate(info.merge('started' => Time.now.to_i)))
       rescue SystemCallError => e
         puts "[Plomada] could not write #{Paths.endpoint_path}: #{e.message}"
       end
@@ -104,5 +121,6 @@ module Plomada
     menu.add_item('Convert file version...') { SU::SkpVersion.dialog }
     file_loaded(__FILE__)
     App.start
+    at_exit { App.stop } # 0.7.1: leave no stale instance entry behind
   end
 end

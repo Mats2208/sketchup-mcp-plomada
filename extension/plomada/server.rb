@@ -647,6 +647,14 @@ module Plomada
 
     # --- built-in methods ---------------------------------------------------------------
 
+    # 0.7.1: which file this SketchUp has open, so a bridge can tell several apart
+    def model_info
+      m = @model.call
+      { 'pid' => Process.pid, 'model_title' => m&.title.to_s, 'model_path' => m&.path.to_s }
+    rescue StandardError
+      { 'pid' => Process.pid }
+    end
+
     def register_builtins
       @registry.read('status') { |params, ctx| status(params, ctx) }
       @registry.read('job_status') { |_params, _ctx| job_status }
@@ -664,7 +672,7 @@ module Plomada
         'last_tick_ms' => @last_tick_ms.round(2),
         'ticks' => @ticks, 'tick_interval_ms' => @interval_ms, 'allow_ruby' => @allow_ruby.call,
         'uptime_s' => ((@clock.now_ms - (@started_at || @clock.now_ms)) / 1000.0).round(1)
-      }.merge(@info)
+      }.merge(@info).merge(model_info)
       reset_max_tick! if params['reset_max_tick'] == true
       out
     end

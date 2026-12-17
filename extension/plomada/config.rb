@@ -15,6 +15,7 @@ module Plomada
     # --- transport -----------------------------------------------------------
     host: '127.0.0.1',                     # loopback literal; anything else refuses to start
     port: 7883,                            # TCP port (overridable in settings, 1024..65535)
+    port_tries: 10,                        # 0.7.1: a busy port (another SketchUp) moves on to the next ones
     protocol: 1,                           # wire protocol major version (integer)
     max_frame_bytes: 32 * 1024 * 1024,     # bytes; a larger frame closes the connection
     read_chunk_bytes: 64 * 1024,           # bytes per read_nonblock call
@@ -146,8 +147,9 @@ module Plomada
       'MAT_revoque_blanco' => [[242, 240, 235], 1.0],
       'MAT_ladrillo' => [[168, 92, 64], 1.0],
       'MAT_madera' => [[146, 100, 64], 1.0],
-      'MAT_vidrio' => [[165, 195, 210], 0.35],
-      'MAT_metal' => [[38, 38, 40], 1.0],
+      'MAT_vidrio' => [[205, 222, 228], 0.15],  # 0.7.1: clear glass, as an architect's model shows it
+      'MAT_metal' => [[38, 38, 40], 1.0],       # dark steel: table frames, vehicles
+      'MAT_aluminio' => [[232, 233, 234], 1.0], # 0.7.1: satin aluminium of mullions, frames and railings
       'MAT_piso_porcelanato' => [[208, 203, 195], 1.0],
       'MAT_cesped' => [[92, 138, 68], 1.0],
       'MAT_mobiliario' => [[196, 186, 170], 1.0],
@@ -162,6 +164,7 @@ module Plomada
     },
     pbr: {                                 # applied only when the PBR API exists
       'MAT_metal' => { metallic: 1.0 },    # metallic factor, 0-1
+      'MAT_aluminio' => { metallic: 0.8 },
       'MAT_vidrio' => { roughness: 0.05 }  # roughness factor, 0-1
     },
 

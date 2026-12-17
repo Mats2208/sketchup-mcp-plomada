@@ -95,7 +95,7 @@ module Plomada
     # Windows and doors as component instances named after their tag, on tag
     # Carpinterias, with the full opening record in their plomada attributes.
     module Openings
-      MATERIALS = { frame: 'MAT_metal', glass: 'MAT_vidrio', wood: 'MAT_madera', metal: 'MAT_porton' }.freeze
+      MATERIALS = { frame: 'MAT_aluminio', glass: 'MAT_vidrio', wood: 'MAT_madera', metal: 'MAT_porton' }.freeze
 
       module_function
 

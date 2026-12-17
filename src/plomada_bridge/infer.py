@@ -149,6 +149,7 @@ class LayerRoles(BaseModel):
     ignore: list[str] | None = None
     columns: list[str] | None = None
     furniture: list[str] | None = None
+    slab_edges: list[str] | None = None  # 0.7.1: lines of the slab's own edge (balconies, cantilevers), extras only
 
 
 UnitName = Literal["auto", "mm", "cm", "dm", "m", "in", "ft"]
@@ -173,6 +174,8 @@ class InferOptions:
     window_height: float = 1200.0
     region: tuple[float, float, float, float] | None = None  # drawing units: one plan of a sheet holding several
     extras: bool = False  # 0.7: columns, glazing, furniture blocks and the slab too
+    objects: bool = True  # 0.7.1: False leaves furniture, plants and vehicles out (door leaves stay): a light model
+    slab_seeds: list[tuple[float, float]] = field(default_factory=list)  # 0.7.1: mm, points inside slab areas
 
 
 @dataclass
@@ -2525,12 +2528,21 @@ class _Inferrer:
             ignore=ign or None,
             doors=self.report["layers"].get("doors") or (lay.doors if lay else None),
             door_points=[tuple(o["at"]) for o in self.report["openings"] if o.get("kind") == "door" and "at" in o],
+            slab_edges=lay.slab_edges if lay else None,
+            slab_seeds=[tuple(p) for p in self.o.slab_seeds],
         )
         ex = extract_extras(self.entities, self.k, opts, walls)
         self.report["extras"] = {k: v for k, v in ex.report.items() if k not in ("assumptions", "issues")}
         self.report["assumptions"].extend(ex.report["assumptions"])
         self.report["issues"].extend(ex.report["issues"])
-        return {"columns": ex.columns, "curtain_walls": ex.curtain_walls, "objects": ex.objects, "slabs": ex.slabs}
+        objects = ex.objects
+        if not self.o.objects:
+            dropped = len([o for o in objects if o.get("category") != "door"])
+            objects = [o for o in objects if o.get("category") == "door"]
+            self.report["assumptions"].append(
+                f"objects=false: {dropped} furniture, plant and vehicle blocks left out (door leaves kept)"
+            )
+        return {"columns": ex.columns, "curtain_walls": ex.curtain_walls, "objects": objects, "slabs": ex.slabs}
 
     def prune(self, walls: list[dict[str, Any]], columns: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """0.7: an architect's drawing draws column faces and stubs on the wall layer too. A wall shorter than

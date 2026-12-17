@@ -188,7 +188,7 @@ module Plomada
       end
       if rec['rail']
         h = config[:railing_rail_mm] / 2.0
-        parts << { name: 'baranda_sup', material: 'MAT_metal',
+        parts << { name: 'baranda_sup', material: 'MAT_aluminio',
                    faces: ribbon_faces(line, h, -h, top, top + config[:railing_rail_mm], closed: rec['closed']).flatten(1) }
       end
       parts
@@ -207,9 +207,9 @@ module Plomada
       top = base + rec['height'] - rail_r
       posts = stations_along(line, config[:railing_post_spacing_mm], closed: rec['closed'])
       parts = posts.each_with_index.map do |(p, _), i|
-        { name: "poste_#{i + 1}", material: 'MAT_metal', faces: cylinder_faces(p, post_r, sides, base, top) }
+        { name: "poste_#{i + 1}", material: 'MAT_aluminio', faces: cylinder_faces(p, post_r, sides, base, top) }
       end
-      parts << { name: 'pasamanos', material: 'MAT_metal', faces: tube_faces(line, rail_r, top, sides, closed: rec['closed']) }
+      parts << { name: 'pasamanos', material: 'MAT_aluminio', faces: tube_faces(line, rail_r, top, sides, closed: rec['closed']) }
       gap = config[:railing_baluster_gap_mm]
       total = polyline_length(line, rec['closed'])
       spans = rec['closed'] ? posts.size : posts.size - 1
@@ -221,7 +221,7 @@ module Plomada
         n.times do |m|
           s = (step * k) + post_r + ((clear - (n * 2 * bal_r)) / (n + 1) * (m + 1)) + (bal_r * ((2 * m) + 1))
           count += 1
-          parts << { name: "barrote_#{count}", material: 'MAT_metal',
+          parts << { name: "barrote_#{count}", material: 'MAT_aluminio',
                      faces: cylinder_faces(point_at_length(line, s, rec['closed']), bal_r, 8, base + 100.0, top - rail_r) }
         end
       end

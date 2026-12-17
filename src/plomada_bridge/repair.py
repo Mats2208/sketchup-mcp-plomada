@@ -23,6 +23,8 @@ JOINT = re.compile(
     r"\S+ segment (?P<seg>\d+), whose straight run is (?P<runs>[\d.\- and]+)\)"
 )
 MAX_REPAIRS = 40
+NOOP_MM = 1.0  # a fix that moves a wall end less than this changes nothing
+MEET_MM = 5.0  # two wall ends this close are the same point
 
 
 def _pt(v: Any) -> tuple[float, float]:
@@ -125,6 +127,15 @@ def _fix_overlap(plan: dict[str, Any], ida: str, idb: str, p: tuple[float, float
                 best = (d, mover, end, q, host, dist)
     if best is not None:
         _, mover, end, q, host, dist = best
+        if dist < NOOP_MM:
+            # the end already sits on the host's axis, so moving it changes nothing (0.7.1: this looped 40 times).
+            # The real conflict is a second wall ending at the same point: two walls meeting on a third are one
+            # wall running through it.
+            e = _pt(mover["axis"][end])
+            merged = _merge_at(plan, mover["id"], e)
+            if merged is not None:
+                return merged
+            return None
         # keep the end on its own line: slide it along the wall's last segment onto the host axis
         nxt = _pt(mover["axis"][1 if end == 0 else -2])
         e = _pt(mover["axis"][end])
@@ -168,6 +179,124 @@ def _shift_openings(
     for o in plan.get("openings", []):
         if o["wall"] == wall["id"]:
             o["offset"] = max(0.0, round(o["offset"] - delta, 1))
+
+
+# --- walls running through a third wall (0.7.1) ------------------------------------------------------------
+
+
+def _bulge(v: Any) -> float:
+    return float(v[2]) if len(v) > 2 else 0.0
+
+
+def _seg_length(a: Any, b: Any) -> float:
+    """Length of the segment a -> b along its arc when a carries a bulge."""
+    c = math.dist(_pt(a), _pt(b))
+    bu = _bulge(a)
+    if abs(bu) < 1e-9 or c == 0.0:
+        return c
+    theta = 4.0 * math.atan(abs(bu))
+    return c * theta / (2.0 * math.sin(theta / 2.0))
+
+
+def _axis_length(axis: list[Any]) -> float:
+    return sum(_seg_length(a, b) for a, b in itertools.pairwise(axis))
+
+
+def _vertex(p: tuple[float, float], bulge: float) -> list[float]:
+    return [p[0], p[1], bulge] if abs(bulge) > 1e-9 else [p[0], p[1]]
+
+
+def _reversed_axis(axis: list[Any]) -> list[list[float]]:
+    """The same polyline walked backwards: each arc keeps its shape, so its bulge moves to the segment's new
+    first vertex and changes sign."""
+    n = len(axis)
+    return [_vertex(_pt(axis[i]), -_bulge(axis[i - 1]) if i > 0 else 0.0) for i in range(n - 1, -1, -1)]
+
+
+def _on_axis_inside(p: tuple[float, float], w: dict[str, Any], tol: float = MEET_MM) -> bool:
+    """Whether p lies on one of w's straight segments, away from that segment's ends."""
+    for a, b in _segments(w):
+        q, d, t = _project(p, a, b)
+        if d < tol and 0.0 < t < 1.0 and math.dist(q, a) > tol and math.dist(q, b) > tol:
+            return True
+    return False
+
+
+def _mergeable(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    if a is b or a.get("closed") or b.get("closed"):
+        return False
+    if abs(float(a["thickness"]) - float(b["thickness"])) > 1.0:
+        return False
+    return all(a.get(k) == b.get(k) for k in ("height", "material", "justification"))
+
+
+def _join(plan: dict[str, Any], a: dict[str, Any], b: dict[str, Any], p: tuple[float, float]) -> str:
+    """Joins wall b onto wall a at their shared end p (a keeps its id); b's openings move onto a."""
+    ax = a["axis"] if math.dist(_pt(a["axis"][-1]), p) <= MEET_MM else _reversed_axis(a["axis"])
+    a_rev = ax is not a["axis"]
+    bx = b["axis"] if math.dist(_pt(b["axis"][0]), p) <= MEET_MM else _reversed_axis(b["axis"])
+    b_rev = bx is not b["axis"]
+    la, lb = _axis_length(a["axis"]), _axis_length(b["axis"])
+    for o in plan.get("openings", []):
+        if o["wall"] == a["id"] and a_rev:
+            o["offset"] = round(max(0.0, la - o["offset"] - o["width"]), 1)
+        elif o["wall"] == b["id"]:
+            off = lb - o["offset"] - o["width"] if b_rev else o["offset"]
+            o["wall"] = a["id"]
+            o["offset"] = round(max(0.0, la + off), 1)
+    joint = _vertex(_pt(ax[-1]), _bulge(bx[0]))
+    a["axis"] = [list(v) for v in ax[:-1]] + [joint] + [list(v) for v in bx[1:]]
+    plan["walls"] = [w for w in plan["walls"] if w is not b]
+    return f"{b['id']} joined to {a['id']} at ({p[0]:.0f}, {p[1]:.0f}): one wall running through the wall it met"
+
+
+def _partner(plan: dict[str, Any], w: dict[str, Any], p: tuple[float, float]) -> dict[str, Any] | None:
+    """Another wall ending at p that can join w, when p lies on a third wall's axis."""
+    if not any(_on_axis_inside(p, h) for h in plan["walls"] if h is not w):
+        return None
+    for o in plan["walls"]:
+        if not _mergeable(w, o):
+            continue
+        if any(math.dist(_pt(o["axis"][end]), p) <= MEET_MM for end in (0, -1)) and any(
+            _on_axis_inside(p, h) for h in plan["walls"] if h is not w and h is not o
+        ):
+            return o
+    return None
+
+
+def _merge_at(plan: dict[str, Any], wid: str, p: tuple[float, float]) -> tuple[dict[str, Any], str] | None:
+    plan = copy.deepcopy(plan)
+    w = next((x for x in plan["walls"] if x["id"] == wid), None)
+    if w is None:
+        return None
+    o = _partner(plan, w, p)
+    if o is None:
+        return None
+    return plan, _join(plan, w, o, p)
+
+
+def merge_through(plan: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Every pair of walls that end at the same point on a third wall's axis joined into one wall running
+    through it (an architect draws the wall in two pieces either side of the one it crosses; the builder would
+    see two ends at one point). Returns the new plan and one sentence per join."""
+    plan = copy.deepcopy(plan)
+    done: list[str] = []
+    changed = True
+    while changed:
+        changed = False
+        for w in plan["walls"]:
+            if w.get("closed"):
+                continue
+            for end in (0, -1):
+                p = _pt(w["axis"][end])
+                o = _partner(plan, w, p)
+                if o is not None:
+                    done.append(_join(plan, w, o, p))
+                    changed = True
+                    break
+            if changed:
+                break
+    return plan, done
 
 
 def _drop(plan: dict[str, Any], wid: str, why: str) -> tuple[dict[str, Any], str] | None:

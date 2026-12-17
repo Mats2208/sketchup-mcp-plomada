@@ -29,6 +29,10 @@ module Plomada
                       "thicknesses; their union is #{fmt(thickness)} mm thick"
         end
         region = Boolean.region(list.map { |s| shapes[s['id']] }, wells)
+        if region.empty? # 0.7.1: never drop a slab without saying so
+          warnings << "slabs #{list.map { |s| s['id'] }.join(', ')} at #{fmt(top)} came out empty and were not " \
+                      'built: check that each outline is a simple ring (it must not cross or touch itself)'
+        end
         { top: top, thickness: thickness, material: list.first['material'], ids: list.map { |s| s['id'] },
           region: region, faces: region.flat_map { |r| region_prism(r[:outer], r[:holes], top - thickness, top) } }
       end

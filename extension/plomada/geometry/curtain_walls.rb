@@ -59,7 +59,7 @@ module Plomada
         u = unit(add(prev ? unit(sub(p, prev)) : [0.0, 0.0], nxt ? unit(sub(nxt, p)) : [0.0, 0.0]))
         a = sub(p, scale(u, w / 2.0))
         b = add(p, scale(u, w / 2.0))
-        parts << { name: "montante_#{i + 1}", material: 'MAT_metal', faces: oriented_box(a, b, d, sill, head) }
+        parts << { name: "montante_#{i + 1}", material: 'MAT_aluminio', faces: oriented_box(a, b, d, sill, head) }
       end
       levels = ([sill + (w / 2.0)] + rec['transoms'].select { |z| z > sill + w && z < head - w } + [head - (w / 2.0)]).uniq
       panes = 0
@@ -70,7 +70,7 @@ module Plomada
         a = add(p, scale(u, w / 2.0))
         b = sub(q, scale(u, w / 2.0))
         levels.each_with_index do |z, k|
-          parts << { name: "travesano_#{i + 1}_#{k + 1}", material: 'MAT_metal',
+          parts << { name: "travesano_#{i + 1}_#{k + 1}", material: 'MAT_aluminio',
                      faces: oriented_box(a, b, d, z - (w / 2.0), z + (w / 2.0)) }
         end
         levels.each_cons(2) do |z0, z1|
