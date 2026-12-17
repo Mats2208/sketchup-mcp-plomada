@@ -209,6 +209,21 @@ class TestServer < Minitest::Test
     assert_equal(-32_004, sock.response(2)['error']['code'])
   end
 
+  # A job that runs its own operation says itself whether it was reverted.
+  class OwnJob < Plomada::Job
+    def needs_operation? = false
+    def step(_budget) = raise(Plomada::Error.new(Plomada::Codes::SKETCHUP, 'x', { 'reverted' => false, 'output' => 'a' }))
+  end
+
+  def test_a_job_with_its_own_operation_reports_its_own_revert
+    @server.registry.job('own') { |_p, _ctx| OwnJob.new('own', 1) }
+    sock = connect
+    request(sock, 1, 'own')
+    ticks(2)
+    data = sock.response(1)['error']['data']
+    assert_equal [false, 'a', 'j1'], data.values_at('reverted', 'output', 'job_id')
+  end
+
   def test_execute_ruby_refused_until_enabled
     sock = connect
     request(sock, 1, 'execute_ruby', { 'code' => '1+1' })

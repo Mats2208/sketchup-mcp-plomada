@@ -37,20 +37,19 @@ def _options_from_wire(raw: dict[str, Any]) -> InferOptions:
     )
 
 
-async def run_infer(path: str, opts: InferOptions) -> dict[str, Any]:
-    """infer_plan(path, opts).wire() in a child process; InferError comes back as InferError, and a
+async def ask(module: str, job: dict[str, Any]) -> dict[str, Any]:
+    """Runs ``python -m <module>`` with the job as JSON on stdin and returns the JSON it answers on stdout; a
     cancellation kills the child before it propagates."""
-    job = json.dumps({"path": str(path), "options": _options_to_wire(opts)}).encode()
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
-        "plomada_bridge.worker",
+        module,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
     try:
-        out, err = await proc.communicate(job)
+        out, err = await proc.communicate(json.dumps(job).encode())
     except asyncio.CancelledError:
         with contextlib.suppress(ProcessLookupError):
             proc.kill()
@@ -58,12 +57,18 @@ async def run_infer(path: str, opts: InferOptions) -> dict[str, Any]:
             await asyncio.wait_for(proc.wait(), KILL_WAIT_S)
         raise
     try:
-        answer = json.loads(out.decode("utf-8"))
+        return json.loads(out.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         tail = err.decode("utf-8", "replace").strip().splitlines()[-3:]
         raise RuntimeError(
             f"the reader process ended without an answer (exit {proc.returncode}): {' | '.join(tail)}"
         ) from None
+
+
+async def run_infer(path: str, opts: InferOptions) -> dict[str, Any]:
+    """infer_plan(path, opts).wire() in a child process; InferError comes back as InferError, and a
+    cancellation kills the child before it propagates."""
+    answer = await ask("plomada_bridge.worker", {"path": str(path), "options": _options_to_wire(opts)})
     if "error" in answer:
         if answer.get("kind") == "InferError":
             raise InferError(answer["error"])

@@ -24,6 +24,8 @@ module Plomada
     # 0.7.1: one file per running SketchUp (several can run at once, each on its own port)
     def instances_dir = File.join(data_dir, 'instances')
     def instance_path(pid = Process.pid) = File.join(instances_dir, "#{pid}.json")
+    # While execute_ruby runs nothing else is answered: this file says so to the bridge.
+    def busy_path(port) = File.join(data_dir, 'busy', "#{port}.json")
     def audit_path = File.join(data_dir, 'audit.log')
     def endpoint_path = File.join(data_dir, 'endpoint.json')
   end

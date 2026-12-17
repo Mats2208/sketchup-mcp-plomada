@@ -2,7 +2,6 @@
 
 require 'json'
 require 'fileutils'
-require 'stringio'
 require 'tmpdir'
 require_relative 'kit'
 require_relative 'build'
@@ -157,15 +156,23 @@ module Plomada
         [w, h]
       end
 
+      def box!(value)
+        ok = value.is_a?(Array) && value.size == 2 && value.all? { |p| p.is_a?(Array) && p.size == 3 && p.all?(Numeric) }
+        raise InvalidParams, "box_mm must be [[x, y, z], [x, y, z]] in mm, got #{value.inspect[0, 80]}" unless ok
+
+        value
+      end
+
       def capture(model, params)
         width, height = dims(params, CONFIG[:capture_width], CONFIG[:capture_height])
         style = style!(params.fetch('style', 'shaded') || 'shaded')
-        framing = Plan.choice(params.fetch('view', 'current') || 'current', 'view', %w[current fit])
+        framing = Plan.choice(params.fetch('view', 'current') || 'current', 'view', %w[current fit box])
+        box = framing == 'box' ? box!(params['box_mm']) : nil
         view = model.active_view
         raise Error.new(Codes::SKETCHUP, 'the SketchUp window is minimized; restore it and retry') if view.vpwidth.to_i < 1
 
         t0 = Clock.now_ms
-        with_view(model, STYLES[style], framing == 'fit') do
+        with_view(model, STYLES[style], framing != 'current', box) do
           path = next_path
           w = width
           h = height
@@ -197,7 +204,7 @@ module Plomada
 
       # Runs the block with a render mode and (optionally) a fitted camera,
       # then puts both back.
-      def with_view(model, render_mode, fit)
+      def with_view(model, render_mode, fit, box = nil)
         view = model.active_view
         ro = model.rendering_options
         old_mode = ro['RenderMode']
@@ -206,7 +213,7 @@ module Plomada
                   fov: cam.perspective? ? cam.fov : nil, height: cam.perspective? ? nil : cam.height }
         begin
           ro['RenderMode'] = render_mode if render_mode && old_mode != render_mode
-          View.fit(model) if fit
+          View.fit(model, box: box) if fit
           yield
         ensure
           ro['RenderMode'] = old_mode if render_mode && ro['RenderMode'] != old_mode
@@ -580,90 +587,6 @@ module Plomada
         UnitJob.new("Plomada: export #{format}", units, operation: false) do
           { 'path' => path, 'format' => format, 'bytes' => File.size(path), 'warnings' => SU.stray_figure_warnings(model) }
         end
-      end
-    end
-
-    # execute_ruby: off unless allowed in the settings. A guard against
-    # mistakes, not a sandbox.
-    module RubyEval
-      FORBIDDEN = /\b(?:system|exec|spawn|fork|exit!?|abort)\b|`|%x|\bThread\s*\.\s*new\b|\bSketchup\s*\.\s*quit\b/
-
-      class SoftDeadline < StandardError; end
-
-      # $stdout replacement that keeps at most +cap+ bytes.
-      class CappedOutput < StringIO
-        attr_reader :truncated
-
-        def initialize(cap)
-          super(+'')
-          @cap = cap
-          @truncated = false
-        end
-
-        def write(*parts)
-          parts.each do |p|
-            s = p.to_s
-            room = @cap - string.bytesize
-            if s.bytesize > room
-              super(s.byteslice(0, [room, 0].max))
-              @truncated = true
-            else
-              super(s)
-            end
-          end
-          parts.sum { |p| p.to_s.bytesize }
-        end
-      end
-
-      module_function
-
-      def job(params, _ctx)
-        code = params['code']
-        raise InvalidParams, 'code must be a non-empty string' unless code.is_a?(String) && !code.strip.empty?
-        if code.bytesize > CONFIG[:ruby_code_cap_bytes]
-          raise InvalidParams, "code is #{code.bytesize} bytes; the limit is #{CONFIG[:ruby_code_cap_bytes]}"
-        end
-        if (hit = code.match(FORBIDDEN))
-          raise InvalidParams, "code refused: it uses #{hit[0].strip.inspect}; execute_ruby blocks system, exec, spawn, " \
-                               'fork, backticks, %x, Thread.new, exit and Sketchup.quit'
-        end
-
-        out = {}
-        UnitJob.new('Plomada: execute_ruby', [['execute_ruby', -> { out.merge!(run(code)) }]]) { out }
-      end
-
-      # Runs the code with a soft deadline checked on every line (a
-      # TracePoint, no threads): Ruby loops stop, native SketchUp calls run
-      # to completion. Raising here aborts the step's operation.
-      def run(code)
-        deadline = Clock.now_ms + CONFIG[:ruby_soft_deadline_ms]
-        capture = CappedOutput.new(CONFIG[:ruby_output_cap_bytes])
-        tracer = TracePoint.new(:line) do
-          raise SoftDeadline, "execute_ruby passed its #{CONFIG[:ruby_soft_deadline_ms] / 1000} s soft deadline" if Clock.now_ms > deadline
-        end
-        previous = $stdout
-        t0 = Clock.now_ms
-        begin
-          $stdout = capture
-          value = tracer.enable { Object.new.instance_eval { binding }.eval(code, '(execute_ruby)', 1) }
-        rescue SoftDeadline => e
-          raise Error.new(Codes::CANCELLED, "#{e.message}; the operation was aborted and nothing from this call remains")
-        rescue NoMemoryError, SignalException
-          raise
-        rescue SystemExit
-          raise Error.new(Codes::SKETCHUP, 'SystemExit: the code tried to exit; refused')
-        rescue Exception => e # rubocop:disable Lint/RescueException
-          raise Error.new(Codes::SKETCHUP, "#{e.class}: #{e.message}")
-        ensure
-          $stdout = previous
-        end
-        inspected = value.inspect
-        cap = CONFIG[:ruby_output_cap_bytes]
-        {
-          'result' => inspected.bytesize > cap ? inspected.byteslice(0, cap) : inspected,
-          'output' => capture.string, 'output_truncated' => capture.truncated,
-          'elapsed_ms' => (Clock.now_ms - t0).round(1)
-        }
       end
     end
   end

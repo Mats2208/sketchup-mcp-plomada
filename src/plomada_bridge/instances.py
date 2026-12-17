@@ -14,7 +14,7 @@ from dataclasses import replace
 from typing import Any
 
 from .config import BridgeConfig
-from .connection import SketchUpClient
+from .connection import SketchUpClient, busy_run
 from .errors import BridgeError
 
 PROBE_TIMEOUT_S = 3.0
@@ -47,6 +47,9 @@ async def list_instances(cfg: BridgeConfig, current_port: int | None = None) -> 
     probes = await asyncio.gather(*(_probe(cfg, p) for p in entries))
     out = []
     for (port, info), st in zip(entries.items(), probes, strict=True):
+        busy = busy_run(replace(cfg, port=port)) if st is None and info.get("file") is not None else None
+        if busy is not None:  # alive, but its pump waits for the Ruby it runs
+            st = {"model_title": info.get("model_title"), "busy": busy, "server_version": info.get("server_version")}
         if st is None:
             if info.get("file") is not None:
                 with contextlib.suppress(OSError):
@@ -61,6 +64,7 @@ async def list_instances(cfg: BridgeConfig, current_port: int | None = None) -> 
                 "sketchup_version": st.get("sketchup_version"),
                 "server_version": st.get("server_version"),
                 "in_use": port == current_port,
+                **({"busy": busy} if busy else {}),
             }
         )
     return sorted(out, key=lambda d: d["port"])

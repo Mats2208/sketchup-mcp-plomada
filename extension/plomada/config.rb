@@ -40,9 +40,13 @@ module Plomada
     token_bytes: 32,                       # random bytes in the token (hex encoded: 64 chars)
     audit_rotate_bytes: 5 * 1024 * 1024,   # bytes before audit.log rotates to audit.log.1
     audit_dialog_lines: 20,                # audit lines shown in the settings dialog
-    ruby_soft_deadline_ms: 10_000,         # ms before execute_ruby is interrupted between lines
-    ruby_output_cap_bytes: 64 * 1024,      # bytes of $stdout captured from execute_ruby
-    ruby_code_cap_bytes: 200 * 1024,       # bytes of source accepted by execute_ruby
+    ruby_deadline_s: 60,                   # s execute_ruby may run when the call names no deadline_s
+    ruby_deadline_range_s: [1, 600],       # s, inclusive range of deadline_s
+    ruby_output_cap_bytes: 256 * 1024,     # bytes kept of what execute_ruby prints, and of the value it returns
+    ruby_code_cap_bytes: 1024 * 1024,      # bytes of source accepted by execute_ruby
+    changes_max_objects: 40_000,           # groups and components compared before and after; past it, the top level only
+    changes_probe_ms: 1_500,               # ms spent looking inside the new groups (faces, open edges)
+    changes_probe_entities: 500_000,       # faces and edges looked at in the new groups
 
     # --- settings ranges (read_default values are range-checked) ---------------
     port_range: [1024, 65_535],            # inclusive TCP port range

@@ -11,6 +11,7 @@ require_relative 'su/library_prep'
 require_relative 'su/objects'
 require_relative 'su/stack'
 require_relative 'su/skp_version'
+require_relative 'su/ruby_eval'
 
 module Plomada
   # The wire methods the bridge calls. Reads answer within the tick; jobs run

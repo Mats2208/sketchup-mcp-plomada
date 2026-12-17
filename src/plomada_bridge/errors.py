@@ -40,6 +40,23 @@ class NotResponding(BridgeError):
         super().__init__(NOT_RESPONDING)
 
 
+class Busy(NotResponding):
+    """SketchUp is not hung: it is running an execute_ruby, and nothing else is answered until it ends."""
+
+    def __init__(self, info: dict[str, Any]) -> None:
+        self.info = info
+        tail = (
+            "it ends by itself at its limit; call status again"
+            if info["left_s"] > 0
+            else "it is past its limit, inside a single SketchUp operation that cannot be interrupted; give it time"
+        )
+        BridgeError.__init__(
+            self,
+            f"SketchUp is busy, not hung: running {info['label']!r} for {info['elapsed_s']:.0f} s "
+            f"(limit {info['deadline_s']:g} s); {tail}",
+        )
+
+
 class Unreachable(BridgeError):
     """Nothing listens on the port."""
 
@@ -66,6 +83,9 @@ def describe(err: BaseException, tool: str) -> str:
 def _describe_code(err: SketchUpError, tool: str) -> str:
     msg = err.message.rstrip(".")
     code = err.code
+    data = err.data if isinstance(err.data, dict) else {}
+    if "ruby" in data:
+        return _describe_ruby(err, data)
     if code == AUTH:
         return (
             f"{tool} was refused (-32001 auth): the token in bridge.token does not match the "
@@ -78,16 +98,17 @@ def _describe_code(err: SketchUpError, tool: str) -> str:
             "extension and the bridge (scripts/install.ps1), restart SketchUp and retry."
         )
     if code == CANCELLED:
-        reverted = isinstance(err.data, dict) and err.data.get("reverted")
+        reverted = data.get("reverted")
         tail = " The model was restored to its state before the call." if reverted else ""
         return f"{tool} did not finish (-32003): {msg}.{tail} Call it again if you still want it."
     if code == INVALID_PARAMS:
         return f"{tool} refused its input (-32004): {msg}. Fix that value and call it again."
     if code == SKETCHUP:
-        return (
-            f"SketchUp raised an error during {tool} (-32005): {msg}. Its changes were rolled back; "
-            "check the input or call status."
-        )
+        if data.get("reverted") is False:
+            tail = "Its changes could not be rolled back: look at the model before going on."
+        else:
+            tail = "Its changes to the model were rolled back; check the input or call status."
+        return f"SketchUp raised an error during {tool} (-32005): {msg}. {tail}"
     if code == QUEUE_FULL:
         return f"{tool} was not queued (-32006): {msg}. Wait for the running job (job_status) and retry."
     if code == MODEL_CHANGED:
@@ -103,3 +124,35 @@ def _describe_code(err: SketchUpError, tool: str) -> str:
             "the bridge's version with scripts/install.ps1 and restart SketchUp."
         )
     return f"{tool} failed ({code}): {msg}."
+
+
+OUTPUT_TAIL = 3_000  # characters of printed output kept in an error
+
+
+def _describe_ruby(err: SketchUpError, data: dict[str, Any]) -> str:
+    """A failed execute_ruby: where, the lines around it, what was printed, and what was and was not undone."""
+    ruby = data["ruby"]
+    out = [f"execute_ruby failed ({err.code}): {err.message}"]
+    if ruby.get("file"):
+        called = f" (called from {ruby['called_from']})" if ruby.get("called_from") else ""
+        out.append(f"at {ruby['file']}:{ruby['line']}{called}")
+    if ruby.get("excerpt"):
+        out.append(ruby["excerpt"])
+    if len(ruby.get("backtrace") or []) > 1:
+        out.append("backtrace:\n  " + "\n  ".join(ruby["backtrace"]))
+    if ruby.get("cause"):
+        out.append(f"caused by {ruby['cause']}")
+    if data.get("deadline_passed"):
+        out.append("Split the work in several runs, or give a larger deadline_s (up to 600).")
+    if data.get("reverted"):
+        out.append("The model is back as it was before this run.")
+    else:
+        out.append("The model could NOT be confirmed as reverted: look at it before running this again.")
+    if files := [f for f in data.get("files_written") or [] if not f.get("missing")]:
+        out.append("Files this run wrote are still there: " + ", ".join(f"{f['path']} ({f['bytes']} B)" for f in files))
+    out += data.get("notes") or []
+    if text := (data.get("output") or "").rstrip():
+        cut = len(text) - OUTPUT_TAIL
+        left = f" (first {cut} characters left out)" if cut > 0 else ""
+        out.append(f"printed before the error{left}:\n{text[-OUTPUT_TAIL:]}")
+    return "\n".join(out)

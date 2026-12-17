@@ -455,9 +455,14 @@ module Plomada
       # A south-west three-quarter view framing everything Plomada built: the
       # eye backs off along FIT_DIR until all eight bounding-box corners fall
       # inside the vertical field of view and the 3:2 horizontal one.
-      def fit(model, fov = CONFIG[:scene_fov_deg])
+      # +box+ ([[x, y, z], [x, y, z]] in mm) frames that instead.
+      def fit(model, fov = CONFIG[:scene_fov_deg], box: nil)
         bb = Geom::BoundingBox.new
-        SU.plomada_entities(model).each { |e| bb.add(e.bounds) unless SU.kind(e) == 'terrain' }
+        if box
+          bb.add(SU.pt(box[0]), SU.pt(box[1]))
+        else
+          SU.plomada_entities(model).each { |e| bb.add(e.bounds) unless SU.kind(e) == 'terrain' }
+        end
         bb = model.bounds if bb.empty?
         return if bb.empty?
 

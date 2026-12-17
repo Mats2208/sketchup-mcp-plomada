@@ -53,7 +53,7 @@ async def record(label: str) -> Path:
         opts = {"storey": "N00", "furniture": "massing", "storey_height": 2800, "roof": "flat", "fit_view": False}
         build = await dev.call(client, "build_plan", {"plan": plan, "options": opts})
         res = await dev.ruby(client, PROBE)
-        data = json.loads(json.loads(res["result"]))
+        data = json.loads(res["result"])
         data["build"] = {k: build.get(k) for k in ("wall_faces", "manifold", "internal_faces_removed", "groups")}
     finally:
         await client.close()

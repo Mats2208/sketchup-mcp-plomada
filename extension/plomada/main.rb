@@ -41,6 +41,7 @@ module Plomada
           raise if i == ports.size - 1
         end
         write_endpoint(@server.port)
+        FileUtils.rm_f(Paths.busy_path(@server.port)) # left by a SketchUp that closed in the middle of a run
         @last_error = nil
         s.warnings.each { |w| puts "[Plomada] #{w}" }
         puts "[Plomada] #{VERSION} listening on #{CONFIG[:host]}:#{@server.port} (token in #{Paths.token_path})"

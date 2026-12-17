@@ -14,6 +14,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import itertools
+import json
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -22,6 +24,7 @@ from .config import BridgeConfig
 from .errors import (
     AUTH,
     PROTOCOL,
+    Busy,
     ConnectionLost,
     NotResponding,
     OutcomeUnknown,
@@ -31,6 +34,29 @@ from .errors import (
 from .framing import FrameTooLarge, encode, read_frame
 
 ProgressCallback = Callable[[float, float | None, str | None], Awaitable[None]]
+
+
+BUSY_STALE_S = 900.0  # s past its limit after which a busy file belongs to a SketchUp that died
+
+
+def busy_run(config: BridgeConfig) -> dict[str, Any] | None:
+    """The execute_ruby this SketchUp is running, from the file its extension keeps while it runs (its pump cannot
+    answer then): label, deadline_s, elapsed_s and left_s; None when it runs none."""
+    try:
+        info = json.loads((config.data_dir / "busy" / f"{config.port}.json").read_text(encoding="utf-8"))
+        limit = float(info["deadline_s"])
+        elapsed = max(0.0, time.time() - float(info["started"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if elapsed > limit + BUSY_STALE_S:
+        return None
+    return {
+        "method": info.get("method"),
+        "label": info.get("label"),
+        "deadline_s": limit,
+        "elapsed_s": round(elapsed, 1),
+        "left_s": round(max(0.0, limit - elapsed), 1),
+    }
 
 
 class SketchUpClient:
@@ -51,7 +77,25 @@ class SketchUpClient:
     def connected(self) -> bool:
         return self._read_task is not None and not self._read_task.done() and self.hello is not None
 
-    async def ensure_connected(self) -> dict[str, Any]:
+    def _silent(self) -> NotResponding:
+        """Why nothing answered: a run in progress, or (most likely) a dialog."""
+        busy = busy_run(self.config)
+        return Busy(busy) if busy else NotResponding()
+
+    async def _answer(
+        self, future: asyncio.Future[dict[str, Any]], limit: float, patient: bool = True
+    ) -> dict[str, Any]:
+        """Waits for an answer; a patient wait goes on while SketchUp runs somebody's execute_ruby."""
+        while True:
+            done, _ = await asyncio.wait({future}, timeout=limit)
+            if done:
+                return future.result()
+            busy = busy_run(self.config) if patient else None
+            if busy is None or busy["left_s"] <= 0:
+                raise TimeoutError
+            limit = busy["left_s"] + self.config.read_timeout_s
+
+    async def ensure_connected(self, patient: bool = True) -> dict[str, Any]:
         if self.connected and self.hello is not None:
             return self.hello
         async with self._lock:
@@ -61,12 +105,12 @@ class SketchUpClient:
             loop = asyncio.get_running_loop()
             deadline = loop.time() + self.config.connect_timeout_s
             try:
-                return await self._connect(deadline)
+                return await self._connect(deadline, patient)
             except BaseException:
                 await self._drop()
                 raise
 
-    async def _connect(self, deadline: float) -> dict[str, Any]:
+    async def _connect(self, deadline: float, patient: bool) -> dict[str, Any]:
         """TCP connect, then hello, both within the connect timeout. A blocked
         SketchUp still completes the TCP handshake (the kernel queues the
         connection), so only an unanswered hello means "not responding"; a
@@ -103,10 +147,10 @@ class SketchUpClient:
         )
         await writer.drain()
         try:
-            reply = await asyncio.wait_for(future, timeout=max(0.01, deadline - loop.time()))
+            reply = await self._answer(future, max(0.01, deadline - loop.time()), patient)
         except TimeoutError:
             self._pending.pop(hello_id, None)
-            raise NotResponding() from None
+            raise self._silent() from None
         if "error" in reply:
             err = reply["error"]
             await self._drop()
@@ -183,7 +227,8 @@ class SketchUpClient:
         on_progress: ProgressCallback | None = None,
     ) -> Any:
         """One request. Read-only calls reconnect and retry once on a stale
-        socket; mutations raise OutcomeUnknown instead of replaying."""
+        socket; mutations raise OutcomeUnknown instead of replaying. A read
+        that names its own timeout does not wait for a running execute_ruby."""
         cfg = self.config
         if read_only:
             limit = timeout if timeout is not None else cfg.read_timeout_s
@@ -191,7 +236,8 @@ class SketchUpClient:
             deadline_ms = deadline_ms or cfg.default_deadline_ms
             limit = deadline_ms / 1000.0 + cfg.mutation_grace_s
         for attempt in (0, 1):
-            await self.ensure_connected()
+            patient = not read_only or timeout is None
+            await self.ensure_connected(patient)
             req_id = next(self._ids)
             future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
             self._pending[req_id] = future
@@ -207,12 +253,17 @@ class SketchUpClient:
                         raise ConnectionLost("the connection to SketchUp closed")
                     self._writer.write(frame)
                     await self._writer.drain()
-                reply = await asyncio.wait_for(future, timeout=limit)
+                reply = await self._answer(future, limit, patient)
             except TimeoutError:  # before OSError: TimeoutError is an OSError since Python 3.11
                 self._pending.pop(req_id, None)
                 if read_only:
-                    raise NotResponding() from None
+                    raise self._silent() from None
                 await self._send_cancel(req_id)
+                if busy := busy_run(cfg):
+                    raise OutcomeUnknown(
+                        f"{Busy(busy)}. {method} has not answered, so its outcome is unknown: once status answers, "
+                        "job_status lists how it ended. It was not replayed."
+                    ) from None
                 raise OutcomeUnknown(
                     f"{method} did not answer within {limit:.0f} s, so its outcome is unknown. Call "
                     "get_plan or status to see the model before retrying; it was not replayed."

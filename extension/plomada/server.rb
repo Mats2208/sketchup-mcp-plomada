@@ -516,8 +516,9 @@ module Plomada
         reverted = true
       end
       job.on_abort(error)
-      data = (error.data || {}).merge('job_id' => job.id, 'steps_committed' => job.committed_steps,
-                                      'reverted' => reverted || job.committed_steps.zero?)
+      # A job that runs its own operation (execute_ruby) knows better whether it was reverted.
+      data = { 'job_id' => job.id, 'steps_committed' => job.committed_steps,
+               'reverted' => reverted || job.committed_steps.zero? }.merge(error.data || {})
       reply_error(job.request.client, job.request.id, Error.new(error.code, error.message, data))
       retire(job, "error #{error.code}")
     end

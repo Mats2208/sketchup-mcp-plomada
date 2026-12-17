@@ -30,7 +30,7 @@ from .config import BridgeConfig, load_config
 from .connection import SketchUpClient
 from .dxf import DxfPlanError, load_drawing, read_plan
 from .dxfwrite import build_doc, write_plan
-from .errors import NOT_RESPONDING, BridgeError, NotResponding, Unreachable, describe
+from .errors import NOT_RESPONDING, BridgeError, Busy, NotResponding, Unreachable, describe
 from .extras import check_region, in_region, underlay_segments
 from .infer import UNIT_MM, InferError, InferOptions, LayerRoles
 from .instances import list_instances, pick
@@ -62,6 +62,7 @@ from .models import (
 from .preview import PreviewError, render, save
 from .repair import MAX_REPAIRS, merge_through, repair_overlap
 from .revit_plan import HORIZUN_SCHEMA_VERSION, RevitStorey, plan_to_revit
+from .rubyrun import compact, keep_alive, shape
 from .skpversion import SkpVersionError, convert, target_build
 from .stack import align_offset, centres
 from .worker import run_infer
@@ -85,7 +86,7 @@ Furniture blocks become real models from the component library where it maps the
 SITIO_<NAME> blocks (ARBOL, PALMERA, PINO, ARBUSTO, MACETA, AUTO, SUV, PICKUP, REPOSERA,
 PARRILLA, MESA_JARDIN, PERSONA, FAROLA) and polylines on SITIO-PAVIMENTO, SITIO-DECK,
 SITIO-PILETA (closed) and SITIO-CERCO; then add_terrain lays the lawn around it all.
-For a drawing set (plans, elevations, sections, axonometrics) use export_drawings, never execute_ruby.
+For a drawing set (plans, elevations, sections, axonometrics) of a building made this way use export_drawings.
 Edit afterwards with move_opening, set_wall_height, add_wall, add_opening, add_slab, set_slab,
 add_roof, set_material; they read the plan back from the model, never from the DXF, and take storey
 when the model has several.
@@ -100,7 +101,12 @@ the user what was assumed, then build_plan. plan_from_dxf, write_plan_dxf and pr
 For Revit, revit_batches compiles the plan (or one per storey) into ordered Horizun Revit MCP calls; it needs
 neither SketchUp nor Revit.
 If a mutating call times out or the connection drops, its outcome is unknown: call get_plan or
-status before retrying. execute_ruby is off unless the user enables it in SketchUp.
+status before retrying.
+
+execute_ruby is the free way to model: write the Ruby yourself, any shape, on any model. Each run is one undo step
+and answers with the value, what was printed and `changes` (what was created, replaced, modified or deleted, with
+boxes in mm, plus warnings: open solids, loose geometry, duplicates). The warnings inform, they never block. An error
+gives the file, the line and the excerpt, and reverts the model. It is off unless the user enables it in SketchUp.
 """
 
 READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
@@ -415,6 +421,8 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
         params = {"reset_max_tick": True} if reset_max_tick else {}
         try:
             st = await b.client.call("status", params, read_only=True, timeout=cfg.status_timeout_s)
+        except Busy as busy:  # alive: say what it is doing instead of failing
+            return {"connected": True, "busy": busy.info, "note": str(busy), "bridge_version": __version__}
         except NotResponding:
             raise ToolError(NOT_RESPONDING) from None
         except BridgeError as err:
@@ -1578,13 +1586,64 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
     @mcp.tool(annotations=_mut(destructive=True, idempotent=False))
     @exact_errors
     async def execute_ruby(
-        code: Annotated[str, Field(min_length=1, max_length=200_000, description="Ruby source to run in SketchUp")],
         ctx: Context,
-    ) -> dict[str, Any]:
-        """Runs Ruby inside SketchUp as one undo step, with a 10 s soft deadline and 64 KiB of captured
-        output. Off unless the user enabled it in Extensions > Plomada > Settings; refuses system, exec,
-        spawn, fork, backticks, %x, Thread.new, exit and Sketchup.quit."""
-        return await b.mutate("execute_ruby", "execute_ruby", {"code": code}, ctx)
+        code: Annotated[str | None, Field(description="Ruby source to run; or give path")] = None,
+        path: Annotated[
+            str | None,
+            Field(description="absolute path of a .rb file to run instead (__FILE__, __dir__, require_relative work)"),
+        ] = None,
+        args: Annotated[
+            dict[str, Any] | None,
+            Field(description="JSON values the code reads as args['name'] or args[:name]"),
+        ] = None,
+        deadline_s: Annotated[float, Field(ge=1, le=600, description="s it may run before it stops and reverts")] = 60,
+        label: Annotated[
+            str | None, Field(max_length=60, description="name of the undo step; default the file name")
+        ] = None,
+        capture: Annotated[
+            Literal["changes", "current", "fit"] | None,
+            Field(
+                description="also return an image taken after the run: changes = framed on what the run touched; "
+                "current = the camera as it is; fit = the whole house"
+            ),
+        ] = None,
+    ) -> CallToolResult:
+        """Runs your Ruby inside SketchUp, on the whole API, as one undo step (also when the code starts and commits
+        its own operations; its abort_operation reverts only its own part). The API works in inches: write 2800.mm.
+
+        Answers: result (the last value or `return value`, as JSON; lengths and points in mm), output (puts, warn),
+        changes (created, replaced, modified, deleted: name, tag, box in mm, faces, solid; scenes, tags, materials;
+        warnings about open solids, loose geometry, duplicates, hidden tags; an edit that keeps both the box and the
+        number of entities is not seen), files_written and undo. Modules and constants stay for later runs;
+        variables and methods do not. An error answers with class, message, file, line, excerpt, backtrace and what
+        was printed, and the model goes back to how it was (files already written stay).
+        Refused when called, because they hang or close SketchUp: dialogs (UI.messagebox...), Model#save (use
+        save_model), quitting, opening another file, external programs. Off unless the user enabled it in
+        Extensions > Plomada > Settings."""
+        params: dict[str, Any] = {"deadline_s": deadline_s}
+        given = {"code": code, "path": path, "args": args, "label": label}
+        params.update({k: v for k, v in given.items() if v is not None})
+        # the limit is for the code; the rest is the wait in the queue and the look at what changed
+        async with keep_alive(ctx, deadline_s, label or path or "execute_ruby"):
+            answer = await b.mutate(
+                "execute_ruby", "execute_ruby", params, None, deadline_ms=int(deadline_s * 1000) + 30_000
+            )
+        box = answer.get("changes", {}).get("box_mm") if isinstance(answer, dict) else None
+        out = shape(answer)
+        content: list[Any] = []
+        if capture is not None:
+            want: dict[str, Any] = {"width": cfg.capture_width, "height": cfg.capture_height, "style": "shaded"}
+            if capture != "changes":
+                want["view"] = capture
+            elif box:
+                want.update(view="box", box_mm=box)
+            try:
+                shot = await b.read("capture_view", "capture_view", want)
+                content.append(Image(data=base64.b64decode(shot["data_base64"]), format="jpeg").to_image_content())
+                out["capture"] = shot["path"]
+            except ToolError as exc:  # the run is done and stays: only the image is missing
+                out["capture"] = f"no image: {exc}"
+        return CallToolResult(content=[TextContent(type="text", text=compact(out)), *content])
 
     return mcp
 
