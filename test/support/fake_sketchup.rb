@@ -189,6 +189,9 @@ module Sketchup
 
   class Group < ComponentInstance; end
 
+  # Named by su/library.rb when it loads.
+  %i[Image Text Dimension ConstructionLine ConstructionPoint SectionPlane].each { |name| const_set(name, Class.new(Entity)) }
+
   class View
     def write_image(options) = File.write(options[:filename], 'image')
   end

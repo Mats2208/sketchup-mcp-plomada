@@ -41,7 +41,7 @@ module Plomada
           raise if i == ports.size - 1
         end
         write_endpoint(@server.port)
-        FileUtils.rm_f(Paths.busy_path(@server.port)) # left by a SketchUp that closed in the middle of a run
+        BusyFile.clear(@server.port) # left by a SketchUp that closed in the middle of a run
         @last_error = nil
         s.warnings.each { |w| puts "[Plomada] #{w}" }
         puts "[Plomada] #{VERSION} listening on #{CONFIG[:host]}:#{@server.port} (token in #{Paths.token_path})"
@@ -69,7 +69,8 @@ module Plomada
                     'token_path' => Paths.token_path },
             allow_ruby: -> { Settings.new(Sketchup).allow_ruby? },
             port: port,
-            tick_busy_ms: s.tick_ms
+            tick_busy_ms: s.tick_ms,
+            busy: ->(method, label = nil, limit_s = nil) { method ? BusyFile.write(port, method, label, limit_s) : BusyFile.clear(port) }
           }
         )
       end

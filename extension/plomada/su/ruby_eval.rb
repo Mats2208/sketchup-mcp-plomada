@@ -87,29 +87,12 @@ module Plomada
 
         def needs_operation? = false
 
+        # The server announced the job with the limit of the whole call; here it is the code's own.
         def step(_budget_ms)
-          announce
+          BusyFile.write(@port, 'execute_ruby', label, @spec[:deadline_s]) if @port
           { done: true, progress: 1, total: 1, message: 'execute_ruby', result: RubyEval.run(model, @spec, id) }
         ensure
-          forget
-        end
-
-        private
-
-        # While the code runs the pump is blocked and cannot answer: this file lets a bridge tell a busy SketchUp
-        # from a hung one.
-        def announce
-          info = { 'method' => 'execute_ruby', 'label' => label, 'started' => Time.now.to_f,
-                   'deadline_s' => @spec[:deadline_s], 'pid' => Process.pid }
-          Auth.write_atomically(Paths.busy_path(@port), JSON.generate(info)) if @port
-        rescue SystemCallError
-          nil
-        end
-
-        def forget
-          File.delete(Paths.busy_path(@port)) if @port
-        rescue SystemCallError
-          nil
+          BusyFile.clear(@port) if @port
         end
       end
 
@@ -150,7 +133,7 @@ module Plomada
       # Puts the model back and raises the error the bridge shows.
       def fail!(err, spec, said, operation, guards, before)
         restored = operation.rollback && unchanged?(operation.model, before)
-        report = RubyReport.error(err, spec[:file], spec[:source], __FILE__)
+        report = RubyReport.error(err, spec[:file], spec[:source], __FILE__, helpers: "#{File.dirname(__dir__)}/")
         report['message'] = "exit was called; to stop early use return, to fail use raise" if err.is_a?(SystemExit)
         late = err.is_a?(Deadline)
         raise Error.new(late ? Codes::CANCELLED : Codes::SKETCHUP, "#{report['class'].split('::').last}: #{report['message']}",

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'json'
 require 'securerandom'
 require 'fileutils'
 require 'time'
@@ -24,10 +25,29 @@ module Plomada
     # 0.7.1: one file per running SketchUp (several can run at once, each on its own port)
     def instances_dir = File.join(data_dir, 'instances')
     def instance_path(pid = Process.pid) = File.join(instances_dir, "#{pid}.json")
-    # While execute_ruby runs nothing else is answered: this file says so to the bridge.
+    # See BusyFile.
     def busy_path(port) = File.join(data_dir, 'busy', "#{port}.json")
     def audit_path = File.join(data_dir, 'audit.log')
     def endpoint_path = File.join(data_dir, 'endpoint.json')
+  end
+
+  # While SketchUp runs something long its pump is blocked and nothing is answered: this file lets a bridge tell a
+  # busy SketchUp from a hung one.
+  module BusyFile
+    module_function
+
+    def write(port, method, label, deadline_s)
+      info = { 'method' => method, 'label' => label, 'started' => Time.now.to_f, 'deadline_s' => deadline_s, 'pid' => Process.pid }
+      Auth.write_atomically(Paths.busy_path(port), JSON.generate(info))
+    rescue SystemCallError
+      nil
+    end
+
+    def clear(port)
+      File.delete(Paths.busy_path(port))
+    rescue SystemCallError
+      nil
+    end
   end
 
   module Auth

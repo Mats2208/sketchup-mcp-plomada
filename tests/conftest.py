@@ -133,6 +133,7 @@ def make_config(tmp_path: Path, port: int, **overrides: Any) -> BridgeConfig:
         mutation_grace_s=0.3,
         default_deadline_ms=500,
         library_dir=None,
+        tools="all",  # the short list is tested on its own, in test_toolbox.py
     )
     base.update(overrides)
     return BridgeConfig(**base)

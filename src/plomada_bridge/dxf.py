@@ -96,6 +96,7 @@ GEOMETRY_KINDS = {
     "curtain_wall": ("curtain_walls", "path"),
     "pool": ("pools", "outline"),
     "ramp": ("ramps", "axis"),
+    "object": ("objects", "outline"),
 }
 # Payloads on entities the other readers place.
 ANNOTATION_KINDS = ("furniture", "site", "storey", "opening", "room", "stair")

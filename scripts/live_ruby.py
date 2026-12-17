@@ -107,7 +107,7 @@ async def value_output_and_units(s: Live) -> Any:
     )
     check(out["result"] == {"l": 1000.0, "p": [1000.0, 0.0, 0.0], "a": [1]}, out["result"])
     check(out["output"] == "ñandú\n", out["output"])
-    check(out["changes"]["summary"] == "no change seen in the model", out["changes"])
+    check(out["changes"]["summary"].startswith("no change seen"), out["changes"])
 
 
 @case

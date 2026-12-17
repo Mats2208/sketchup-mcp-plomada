@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import __version__
 from .cadfile import TEMP_PREFIX, open_file, to_dwg
+from .cadtools import register as register_cad
 from .config import BridgeConfig, load_config
 from .connection import SketchUpClient
 from .dxf import DxfPlanError, load_drawing, read_plan
@@ -34,7 +35,7 @@ from .errors import NOT_RESPONDING, BridgeError, Busy, NotResponding, Unreachabl
 from .extras import check_region, in_region, underlay_segments
 from .feedback import Box, Pieces, register
 from .infer import UNIT_MM, InferError, InferOptions, LayerRoles
-from .instances import list_instances, pick
+from .instances import list_instances, others_announced, pick
 from .levels import read_levels
 from .models import (
     ELEVATION_MAX_MM,
@@ -67,52 +68,33 @@ from .revit_plan import HORIZUN_SCHEMA_VERSION, RevitStorey, plan_to_revit
 from .rubyrun import compact, keep_alive, shape
 from .skpversion import SkpVersionError, convert, target_build
 from .stack import align_offset, centres
+from .toolbox import SHOWN, ShortListServer
+from .toolbox import register as register_toolbox
 from .worker import run_infer
 
 INSTRUCTIONS = """\
-Plomada models architecture inside a running SketchUp (2025 on Windows, 2026 on macOS) from plans drawn in any CAD.
-All lengths are millimetres in world coordinates; z is up, the floor is z 0.
+Plomada helps you understand a brief or a CAD drawing, model it freely in SketchUp with your own Ruby, and see what
+you really made. Lengths are millimetres, z up.
 
-Typical flow: status -> build_from_autocad(dxf_path) -> capture_view -> get_plan.
-build_from_autocad turns a DXF or DWG into manifold walls with real openings, window and door
-components, a floor slab, a roof, stairs and room labels, as ONE undo step. It reads AutoCAD MCP
-Pro's ACADMCP_ARCH records, Plomada's PLOMADA records, or the PLOMADA-* layer standard any CAD or
-AutoCAD MCP can draw (docs/drawing-standard.md): walls as lines, arcs or polylines on
-PLOMADA-MURO-<thickness mm>, doors and windows as a line from jamb to jamb on the wall axis on
-PLOMADA-PUERTA[-<height>] and PLOMADA-VENTANA[-<sill>-<height>], room names on PLOMADA-AMBIENTE,
-stairs as a line up the run on PLOMADA-ESCALERA-<width>, blocks on PLOMADA-MUEBLE.
-Several floors: one DXF per floor, built in order with storey="N00", "N01", ...; each new storey
-is stacked on the one below, its slab gets the stair wells, the roof below is replaced.
-Furniture blocks become real models from the component library where it maps them (furniture=
-"library", the default) or simple boxes ("massing"). The ground-floor DXF can carry the site:
-SITIO_<NAME> blocks (ARBOL, PALMERA, PINO, ARBUSTO, MACETA, AUTO, SUV, PICKUP, REPOSERA,
-PARRILLA, MESA_JARDIN, PERSONA, FAROLA) and polylines on SITIO-PAVIMENTO, SITIO-DECK,
-SITIO-PILETA (closed) and SITIO-CERCO; then add_terrain lays the lawn around it all.
-For a drawing set (plans, elevations, sections, axonometrics) use export_drawings.
-Edit afterwards with move_opening, set_wall_height, add_wall, add_opening, add_slab, set_slab,
-add_roof, set_material; they read the plan back from the model, never from the DXF, and take storey
-when the model has several.
-Curves: any polyline vertex (wall axis, outline, hole, path) may be [x, y, bulge], bulge = tan(sweep / 4),
-positive counter-clockwise, at most 1. Plans also hold slabs, columns, curtain_walls, railings, planters,
-pools, ramps and arched openings; elevation puts a storey at any height (SS below 0), ground_level_mm sets
-the ground. Route: author PlanInput JSON once -> build_plan -> write_plan_dxf (open=true lands it in
-AutoCAD); preview_plan shows a plan or a DXF as a PNG without SketchUp.
-An ordinary drawing (an architect's DXF or DWG: walls as parallel lines, doors as leaf and arc, rooms as
-text) goes through plan_from_dxf, which returns a DRAFT plan and a report: review it, fix the plan, tell
-the user what was assumed, then build_plan. plan_from_dxf, write_plan_dxf and preview_plan need no SketchUp.
-For Revit, revit_batches compiles the plan (or one per storey) into ordered Horizun Revit MCP calls; it needs
-neither SketchUp nor Revit.
-If a mutating call times out or the connection drops, its outcome is unknown: call get_plan or
-status before retrying.
+Understand -> reason -> create -> look and measure -> correct.
+- Understand: cad_overview, cad_image, cad_query and cad_measure read any DXF or DWG without SketchUp. A drawing is
+  evidence, with mistakes and gaps, not an order; cad_hypotheses are guesses to contrast. Decide what each thing is
+  and what the building should be before drawing it.
+- Create: execute_ruby is the main tool. Write the geometry yourself: any shape, any model. The API works in inches:
+  write 2800.mm. Each run is one undo step, and answers with what changed; an error gives the line and reverts.
+  Optional: Plomada::Kit, Ruby helpers for walls with openings, slabs, mouldings, roofs, stairs, railings and glazing
+  (Plomada::Kit.help lists them); toolbox, ready-made tools by name.
+- Look and measure, after each part and not only at the end: look (several cameras, cuts, isolated pieces), measure,
+  inspect, compare (against the CAD or a plan). They inform and never decide: a difference may be your design.
+- Deliver: save_model, export_drawings, export_model (glb for Blender).
 
-execute_ruby is the free way to model: write the Ruby yourself, any shape, on any model. Each run is one undo step
-and answers with the value, what was printed and `changes` (what was created, replaced, modified or deleted, with
-boxes in mm, plus warnings: open solids, loose geometry, duplicates). The warnings inform, they never block. An error
-gives the file, the line and the excerpt, and reverts the model. It is off unless the user enables it in SketchUp.
-
-Then check your work, on any model: look (several cameras, cuts and isolated pieces in one sheet), measure (mm),
-inspect (what is there and what looks wrong), compare (the model's plan cut against a DXF or a plan, differences with
-place and size), export_drawings (a drawing set), export_model (glb for Blender). They inform; you decide.
+Traps:
+- Draw each piece in its own group: loose geometry that touches merges. Name the groups, and erase your own by name
+  before redoing them, so a script can run again.
+- Save with save_model: the save of the Ruby API can open a dialog, and any dialog freezes SketchUp.
+- execute_ruby works only if the user allowed it in SketchUp (Extensions > Plomada > Settings). Ask; do not work around.
+- A call that times out or loses the connection may have run: call status and look before repeating it.
+- Several SketchUps open: status lists them and status(use=...) picks one.
 """
 
 READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
@@ -200,7 +182,7 @@ class PlanInput(BaseModel):
         list[Object],
         Field(
             default_factory=list,
-            description="0.7: drawing blocks where they are drawn (seats, desks, WCs...): library model by name, "
+            description="drawing blocks where they are drawn (seats, desks, WCs...): library model by name, "
             "else the outline extruded",
         ),
     ]
@@ -253,7 +235,7 @@ class Bridge:
         self.client = SketchUpClient(self.config)
 
     async def use_port(self, port: int) -> None:
-        """0.7.1: talk to the SketchUp on this port from now on."""
+        """Talk to the SketchUp on this port from now on."""
         old = self.client
         self.config = replace(self.config, port=port)
         self.client = SketchUpClient(self.config)
@@ -261,7 +243,7 @@ class Bridge:
             await old.close()
 
     async def _only_other(self) -> bool:
-        """0.7.1: when the SketchUp in use is gone and exactly one other runs, switch to it (nothing was sent, so
+        """When the SketchUp in use is gone and exactly one other runs, switch to it (nothing was sent, so
         nothing can run twice). With several, the call fails and names them: never guess which file to edit."""
         alive = await list_instances(self.config, self.config.port)
         others = [i for i in alive if i["port"] != self.config.port]
@@ -270,7 +252,9 @@ class Bridge:
             return True
         if len(others) > 1:
             names = ", ".join(f"{i['model_title'] or '(sin título)'} (port {i['port']})" for i in others)
-            raise Unreachable(f"the SketchUp in use is gone; several others run: {names}. Call use_sketchup")
+            raise Unreachable(
+                f"the SketchUp in use is gone; several others run: {names}. Pick one with status(use=...)"
+            )
         return False
 
     async def read(
@@ -411,23 +395,49 @@ def with_storey(params: dict[str, Any], storey: str | None) -> dict[str, Any]:
 def create_server(bridge: Bridge | None = None) -> MCPServer:
     b = bridge or Bridge()
     cfg = b.config
-    mcp = MCPServer("plomada", instructions=INSTRUCTIONS, version=__version__)
+    mcp = ShortListServer("plomada", instructions=INSTRUCTIONS, version=__version__)
+    if cfg.tools != "all":
+        mcp.shown = SHOWN
     library_path = str(cfg.library_dir) if cfg.library_dir else None
 
     # --- read-only ----------------------------------------------------------------------
 
+    async def switch(which: str, tool: str) -> dict[str, Any]:
+        found = await list_instances(b.config, b.config.port)
+        hit = pick(found, which)
+        if hit is None:
+            names = "; ".join(f"port {i['port']}: {i['model_title'] or '(sin título)'}" for i in found) or "none"
+            raise ToolError(f"{tool} refused its input (-32004): {which!r} names no single SketchUp. Open: {names}")
+        await b.use_port(hit["port"])
+        return hit
+
     @mcp.tool(annotations=READ)
     @exact_errors
     async def status(
-        reset_max_tick: Annotated[
-            bool, Field(description="start measuring max_tick_ms afresh after this answer (for benchmarks)")
-        ] = False,
+        use: Annotated[
+            str | None,
+            Field(
+                description="several SketchUps open: work with this one from now on (port, pid, part of its file name)"
+            ),
+        ] = None,
+        reset_max_tick: Annotated[bool, Field(description="restart max_tick_ms (benchmarks)")] = False,
     ) -> dict[str, Any]:
-        """Connection to SketchUp, versions, capabilities (pro, entities_build, pbr, fbx_export), queue
-        length, the running job with its progress, and the longest pump tick (max_tick_ms)."""
+        """Is SketchUp there, which file it has open, whether it is busy and with what (a long script or export answers
+        nothing until it ends), versions and capabilities; the other SketchUps open, if any."""
+        if use is not None:
+            await switch(use, "status")
         params = {"reset_max_tick": True} if reset_max_tick else {}
+
+        async def ask() -> dict[str, Any]:
+            return await b.client.call("status", params, read_only=True, timeout=cfg.status_timeout_s)
+
         try:
-            st = await b.client.call("status", params, read_only=True, timeout=cfg.status_timeout_s)
+            try:
+                st = await ask()
+            except Unreachable:
+                if not await b._only_other():
+                    raise
+                st = await ask()
         except Busy as busy:  # alive: say what it is doing instead of failing
             return {"connected": True, "busy": busy.info, "note": str(busy), "bridge_version": __version__}
         except NotResponding:
@@ -435,6 +445,10 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
         except BridgeError as err:
             raise ToolError(describe(err, "status")) from None
         st["bridge_version"] = __version__
+        if others_announced(b.config):
+            found = await list_instances(b.config, b.config.port)
+            if rest := [{k: i[k] for k in ("port", "pid", "model_title")} for i in found if not i["in_use"]]:
+                st["other_sketchups"] = rest
         return st
 
     @mcp.tool(annotations=READ)
@@ -514,7 +528,7 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
     @mcp.tool(annotations=READ)
     @exact_errors
     async def sketchup_instances() -> dict[str, Any]:
-        """0.7.1: every SketchUp running with Plomada (several can be open, each on its own port): port, pid, the
+        """Every SketchUp running with Plomada (several can be open, each on its own port): port, pid, the
         file it has open (model_title, model_path) and which one the tools use now (in_use). Pick another with
         use_sketchup."""
         found = await list_instances(b.config, b.config.port)
@@ -528,17 +542,9 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
             Field(min_length=1, description="a port, a pid, or part of the open file's name or path (one match)"),
         ],
     ) -> dict[str, Any]:
-        """0.7.1: make every tool talk to this SketchUp from now on (see sketchup_instances). Changes nothing in
+        """Make every tool talk to this SketchUp from now on (see sketchup_instances). Changes nothing in
         any model."""
-        found = await list_instances(b.config, b.config.port)
-        hit = pick(found, which)
-        if hit is None:
-            names = "; ".join(f"port {i['port']}: {i['model_title'] or '(sin título)'}" for i in found) or "none"
-            raise ToolError(
-                f"use_sketchup refused its input (-32004): {which!r} names no single SketchUp. Open: {names}"
-            )
-        await b.use_port(hit["port"])
-        return {"in_use": hit}
+        return {"in_use": await switch(which, "use_sketchup")}
 
     @mcp.tool(annotations=READ)
     @exact_errors
@@ -549,7 +555,7 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
             Field(description="[xmin, ymin, xmax, ymax] in DRAWING units: only the marks inside (one section)"),
         ] = None,
     ) -> dict[str, Any]:
-        """0.7.1: the levels written on the drawing's sections and elevations (+6.01, -1.74, ±0.00, NPT +1.26),
+        """The levels written on the drawing's sections and elevations (+6.01, -1.74, ±0.00, NPT +1.26),
         clustered and sorted, with how many marks repeat each and the rise between consecutive levels. Read them
         before building a sheet's floors: each storey's elevation is its floor level, its height the rise to the
         next floor. Reads the file only; SketchUp is not involved."""
@@ -598,21 +604,21 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
         extras: Annotated[
             bool,
             Field(
-                description="0.7: also infer columns (column layers or blocks), glazing outside the walls as curtain "
+                description="also infer columns (column layers or blocks), glazing outside the walls as curtain "
                 "walls, every furniture/sanitary/equipment block as an object where it is drawn, and the floor slab"
             ),
         ] = True,
         objects: Annotated[
             bool,
             Field(
-                description="0.7.1: false leaves furniture, plants and vehicles out (door leaves stay): a light model "
+                description="false leaves furniture, plants and vehicles out (door leaves stay): a light model "
                 "of the building itself, as an architect models it; true places every block as an object"
             ),
         ] = True,
         slab_seeds: Annotated[
             list[tuple[float, float]] | None,
             Field(
-                description="0.7.1, with layers.slab_edges: points in mm (plan coordinates) inside areas that are slab "
+                description="with layers.slab_edges: points in mm (plan coordinates) inside areas that are slab "
                 "(a garden terrace, a balcony), as a hatch's pick points: the closed face around each joins the slab; "
                 "a point inside no closed face is listed in extras.slab_edges.seeds"
             ),
@@ -622,9 +628,9 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
         linework: walls as parallel lines, outlines or hatches, doors as leaf and swing arc or blocks, windows
         as lines across a gap or blocks, room names as text). Returns {"plan": the PlanInput build_plan takes,
         "report": layers used, units, per-wall paired_pct, unclassified_gaps, dropped pieces, unpaired lines,
-        issues, assumptions and a verdict}. Read the report, fix the plan (heights, sills, materials and every
-        listed gap or issue), then call build_plan; never build a plan with unresolved report items without
-        telling the user. A DXF with ACADMCP_ARCH or PLOMADA records goes to build_from_autocad instead. Reads
+        issues, assumptions and a verdict}. It is a guess with a list of doubts: use it as a start, correct it, or
+        only take from it what helps; if you build it, tell the user what was assumed. A DXF with ACADMCP_ARCH or
+        PLOMADA records goes to build_from_autocad instead. Reads
         the file only; SketchUp is not involved."""
         try:
             region = check_region(region)
@@ -707,8 +713,8 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
     ) -> dict[str, Any]:
         """Builds the exact 3D house of a CAD plan in one call and one undo step: manifold walls with real
         openings (jambs, sills, soffits), window and door components with glass and leaves, floor slab, roof
-        and room labels. The plan comes from AutoCAD MCP Pro records, PLOMADA records or the PLOMADA-* layer
-        standard of any CAD; the bridge reads the file, SketchUp only gets the plan."""
+        and room labels. Only for a drawing made as data: AutoCAD MCP Pro records, PLOMADA records or the PLOMADA-*
+        layer standard (any other drawing: read it with the cad_ tools)."""
         try:
             parsed = await asyncio.to_thread(read_plan, dxf_path, storey_height, units)
         except DxfPlanError as exc:
@@ -776,7 +782,7 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
         repair: Annotated[
             bool,
             Field(
-                description="0.7: when SketchUp refuses an ambiguous junction (two walls overlapping, a stub too short "
+                description="when SketchUp refuses an ambiguous junction (two walls overlapping, a stub too short "
                 "for its joints), move the wall end onto the other's axis (or drop the stub) and retry; every fix is "
                 "listed in the result's repairs. For plans inferred from real drawings"
             ),
@@ -994,7 +1000,7 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
             str | None, Field(description="where to write; default <name>_<year>.skp beside it")
         ] = None,
     ) -> dict[str, Any]:
-        """0.7: stamps a .skp as saved by another SketchUp of the 2021+ family, so an older 2021+ SketchUp opens
+        """Stamps a .skp as saved by another SketchUp of the 2021+ family, so an older 2021+ SketchUp opens
         it as its own: the header and meta.dat version, and for a target before 2025 the 2025 PBR material data
         removed. 2020 and older use another format and are refused. Works with SketchUp closed. Also in
         SketchUp: Extensions > Plomada > Convert file version..."""
@@ -1026,7 +1032,7 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
         ] = None,
         hide_underlays: Annotated[bool, Field(description="hide tag Referencia_CAD afterwards")] = True,
     ) -> dict[str, Any]:
-        """0.7: floors built side by side (each where an architect's sheet draws it, at elevation 0) become one
+        """Floors built side by side (each where an architect's sheet draws it, at elevation 0) become one
         building: each floor moves in plan so its columns land on the reference floor's columns, and up to its
         elevation; `copies` repeat a typical floor (N09-13 -> N10..N13). The site's trees and shrubs stay only on
         site_storey. Work on a copy of the side-by-side model (save_model(path=...) first)."""
@@ -1066,9 +1072,8 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
         ] = None,
         purge: Annotated[bool, Field(description="purge unused components, materials, styles and tags first")] = True,
     ) -> dict[str, Any]:
-        """0.7: saves the model without any dialog: purges what is unused first (SketchUp 2025 otherwise asks
-        "Purge Unused?" and the modal blocks Plomada), and saves outside any undo operation. Use it instead of
-        execute_ruby; File > Save dialogs freeze the bridge."""
+        """Saves the model without any dialog: purges what is unused first (SketchUp 2025 otherwise asks
+        "Purge Unused?" and the modal blocks Plomada), and outside any undo step. Give a path the first time."""
         params: dict[str, Any] = {"purge": purge}
         if path is not None:
             params["path"] = path
@@ -1103,7 +1108,7 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
         z: Annotated[float, Field(ge=-100_000, le=100_000, description="mm: height of the lines")] = 5.0,
         offset: Annotated[tuple[float, float] | None, Field(description="[dx, dy] mm added to every point")] = None,
     ) -> dict[str, Any]:
-        """0.7: lays the CAD drawing itself flat in the model, as edges in group <name>_calco on tag
+        """Lays the CAD drawing itself flat in the model, as edges in group <name>_calco on tag
         Referencia_CAD (blocks exploded, curves flattened, hatches as their boundaries), so the 3D stands on its
         2D plan the way an architect works. Replaces an underlay of the same name. Hide it with the tag."""
         try:
@@ -1653,8 +1658,9 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
             ),
         ] = None,
     ) -> CallToolResult:
-        """Runs your Ruby inside SketchUp, on the whole API, as one undo step (also when the code starts and commits
-        its own operations; its abort_operation reverts only its own part). The API works in inches: write 2800.mm.
+        """The way to model: runs your Ruby inside SketchUp, on the whole API, as one undo step (also when the code
+        starts and commits its own operations). The API works in inches: write 2800.mm. Plomada::Kit has optional
+        helpers (walls with openings, slabs, mouldings, roofs, stairs...): run Plomada::Kit.help to list them.
 
         Answers: result (the last value or `return value`, as JSON; lengths and points in mm), output (puts, warn),
         changes (created, replaced, modified, deleted: name, tag, box in mm, faces, solid; scenes, tags, materials;
@@ -1691,6 +1697,8 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
         return CallToolResult(content=[TextContent(type="text", text=compact(out)), *content])
 
     register(mcp, b, exact_errors)
+    register_cad(mcp, exact_errors)
+    register_toolbox(mcp, exact_errors)
     return mcp
 
 

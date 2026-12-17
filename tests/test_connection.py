@@ -106,7 +106,7 @@ def test_mutation_is_never_replayed_after_a_drop(run, tmp_path):
 
     msg = run(_with(fake, tmp_path, body))
     assert fake.methods().count("build_plan") == 1
-    assert "outcome is unknown" in msg and "get_plan or status" in msg and "not replayed" in msg
+    assert "outcome is unknown" in msg and "look at the model" in msg and "not replayed" in msg
 
 
 def test_mutation_timeout_is_unknown_and_sends_cancel(run, tmp_path):

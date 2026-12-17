@@ -1,7 +1,8 @@
-# Input routes
+# Input routes of the plan builders
 
-Five ways in, one builder. A and B are exact, C is a draft you review, and D and E are as good as the
-plan JSON you write.
+Five ways to a plan, one builder (the tools here run through `toolbox`; see [builders.md](builders.md)). A and B are
+exact, C is a guess to review, and D and E are as good as the plan JSON you write. None is needed to model: reading the
+drawing with the `cad_` tools and writing Ruby is the main way.
 
 ## A. AutoCAD MCP Pro (`arch_*` tools)
 

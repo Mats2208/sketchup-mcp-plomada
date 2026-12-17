@@ -16,18 +16,19 @@ module Plomada
   # pump advances one step per tick (impl.call(params, ctx) -> Job). An
   # exclusive read (a viewport capture) runs alone in its tick.
   class Registry
-    Handler = Struct.new(:name, :kind, :exclusive, :impl, keyword_init: true)
+    Handler = Struct.new(:name, :kind, :exclusive, :slow, :impl, keyword_init: true)
 
     def initialize
       @handlers = {}
     end
 
-    def read(name, exclusive: false, &impl)
-      @handlers[name] = Handler.new(name: name, kind: :read, exclusive: exclusive, impl: impl)
+    # slow: it may take seconds on a big model, so the bridge is told SketchUp is busy with it.
+    def read(name, exclusive: false, slow: false, &impl)
+      @handlers[name] = Handler.new(name: name, kind: :read, exclusive: exclusive, slow: slow, impl: impl)
     end
 
     def job(name, &impl)
-      @handlers[name] = Handler.new(name: name, kind: :job, exclusive: false, impl: impl)
+      @handlers[name] = Handler.new(name: name, kind: :job, exclusive: false, slow: true, impl: impl)
     end
 
     def [](name) = @handlers[name]
@@ -75,6 +76,7 @@ module Plomada
       @mark = deps.fetch(:mark, ->(_model, _job) {})
       @port = deps.fetch(:port, config[:port])
       @busy_ms = deps.fetch(:tick_busy_ms, config[:tick_busy_ms])
+      @busy_file = deps.fetch(:busy, ->(_method, _label = nil, _limit_s = nil) {}) # (method, label, limit in s) while something long runs, (nil) after
       @idle_ms = [config[:tick_idle_ms], @busy_ms].max
       @clients = []
       @queue = []
@@ -372,6 +374,7 @@ module Plomada
     def run_read(req)
       @tick_what << "read #{req.method}"
       ctx = Ctx.new(server: self, client_id: req.client.id, request_id: req.id, model: @model.call)
+      announce(req) if req.handler.slow
       result = req.handler.impl.call(req.params, ctx)
       reply(req.client, req.id, result)
     rescue Error => e
@@ -380,6 +383,13 @@ module Plomada
       raise if e.is_a?(NoMemoryError) || e.is_a?(SignalException)
 
       reply_error(req.client, req.id, Error.new(Codes::SKETCHUP, "#{e.class}: #{e.message}"))
+    ensure
+      # a job may be half way between its steps: the file goes back to it
+      (@active_job ? announce(@active_job.request) : @busy_file.call(nil)) if req.handler.slow
+    end
+
+    def announce(req)
+      @busy_file.call(req.method, req.method, ((req.deadline_at - @clock.now_ms) / 1000.0).round(1))
     end
 
     # --- jobs -----------------------------------------------------------------------
@@ -437,16 +447,19 @@ module Plomada
         model = @model.call
         ctx = Ctx.new(server: self, client_id: req.client.id, request_id: req.id, model: model)
         @tick_what << "prepare #{req.method}"
+        announce(req)
         begin
           job = req.handler.impl.call(req.params, ctx)
         rescue Error => e
           reply_error(req.client, req.id, e)
+          @busy_file.call(nil)
           audit(req, now, "error #{e.code}")
           next
         rescue Exception => e # rubocop:disable Lint/RescueException
           raise if e.is_a?(NoMemoryError) || e.is_a?(SignalException)
 
           reply_error(req.client, req.id, Error.new(Codes::SKETCHUP, "#{e.class}: #{e.message}"))
+          @busy_file.call(nil)
           audit(req, now, 'error -32005')
           next
         end
@@ -545,6 +558,7 @@ module Plomada
     end
 
     def retire(job, outcome)
+      @busy_file.call(nil)
       job.state = outcome == 'ok' ? 'done' : outcome
       audit(job.request, job.started_at, outcome)
       @finished.unshift(job.summary.merge('outcome' => outcome,

@@ -2,7 +2,8 @@
 
 The extension keeps its own side in extension/plomada/config.rb. Each value
 says its unit. Environment overrides: PLOMADA_PORT (int), PLOMADA_HOME (the
-folder that holds bridge.token and endpoint.json).
+folder that holds bridge.token and endpoint.json), PLOMADA_TOOLS (all: list
+every tool instead of the short list plus toolbox).
 """
 
 from __future__ import annotations
@@ -56,6 +57,9 @@ class BridgeConfig:
     fov_deg: float = 35.0  # degrees, scene field of view
     list_page_size: int = 200  # entities per list_entities page
     undo_max_steps: int = 10  # steps the undo tool accepts
+    tools: str = field(
+        default_factory=lambda: "all" if os.environ.get("PLOMADA_TOOLS", "").lower() == "all" else "core"
+    )
     library_dir: Path | None = field(default_factory=lambda: library_dir())  # component library (mapa_componentes.json)
 
     @property

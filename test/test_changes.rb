@@ -25,7 +25,7 @@ class TestChanges < Minitest::Test
   def report(before, after, probe = FINE) = C.report(before, after, probe)
 
   def test_nothing_changed
-    assert_equal({ 'summary' => 'no change seen in the model' }, report(snap([item(1, 'muro')]), snap([item(1, 'muro')])))
+    assert_equal({ 'summary' => Plomada::Changes::NOTHING }, report(snap([item(1, 'muro')]), snap([item(1, 'muro')])))
   end
 
   def test_created_rows_fold_by_name

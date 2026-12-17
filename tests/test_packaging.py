@@ -34,7 +34,7 @@ def test_rbz_has_one_root_rb_and_one_same_named_folder(tmp_path):
     root_files = [n for n in names if "/" not in n]
     assert root_files == ["plomada.rb"]
     assert roots == {"plomada.rb", "plomada"}
-    assert "plomada/main.rb" in names and "plomada/geometry/walls.rb" in names
+    assert "plomada/ruby_kit.rb" in names and "plomada/main.rb" in names and "plomada/geometry/walls.rb" in names
     assert not any(n.endswith((".pyc", ".DS_Store")) for n in names)
 
 

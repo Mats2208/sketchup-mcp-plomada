@@ -155,6 +155,9 @@ class SketchUpClient:
             err = reply["error"]
             await self._drop()
             raise SketchUpError(err.get("code", PROTOCOL), err.get("message", "hello refused"), err.get("data"))
+        if not isinstance(reply.get("result"), dict):  # whatever it is (even this socket's own echo), not Plomada
+            await self._drop()
+            raise Unreachable(f"what answers on {cfg.host}:{cfg.port} is not Plomada; {hint}")
         self.hello = reply["result"]
         return self.hello
 
@@ -262,11 +265,11 @@ class SketchUpClient:
                 if busy := busy_run(cfg):
                     raise OutcomeUnknown(
                         f"{Busy(busy)}. {method} has not answered, so its outcome is unknown: once status answers, "
-                        "job_status lists how it ended. It was not replayed."
+                        "job_status (in the toolbox) lists how it ended. It was not replayed."
                     ) from None
                 raise OutcomeUnknown(
                     f"{method} did not answer within {limit:.0f} s, so its outcome is unknown. Call "
-                    "get_plan or status to see the model before retrying; it was not replayed."
+                    "status, then look at the model, before retrying; it was not replayed."
                 ) from None
             except (ConnectionLost, ConnectionError, OSError) as exc:
                 self._pending.pop(req_id, None)
@@ -277,7 +280,7 @@ class SketchUpClient:
                     raise ConnectionLost(f"the connection to SketchUp dropped during {method}; retry") from exc
                 raise OutcomeUnknown(
                     f"The connection to SketchUp dropped during {method}, so its outcome is unknown. "
-                    "Call get_plan or status to see the model before retrying; it was not replayed."
+                    "Call status, then look at the model, before retrying; it was not replayed."
                 ) from exc
             except asyncio.CancelledError:
                 self._pending.pop(req_id, None)

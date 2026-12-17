@@ -31,6 +31,16 @@ async def _probe(cfg: BridgeConfig, port: int) -> dict[str, Any] | None:
             await client.close()
 
 
+def others_announced(cfg: BridgeConfig) -> bool:
+    """Whether another SketchUp left its entry: without one there is nothing to look for (knocking on ten ports takes
+    seconds)."""
+    for f in (cfg.data_dir / "instances").glob("*.json"):
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+            if int(json.loads(f.read_text(encoding="utf-8"))["port"]) != cfg.port:
+                return True
+    return False
+
+
 async def list_instances(cfg: BridgeConfig, current_port: int | None = None) -> list[dict[str, Any]]:
     """Every running SketchUp with Plomada: port, pid, the file it has open, and whether the bridge uses it."""
     folder = cfg.data_dir / "instances"

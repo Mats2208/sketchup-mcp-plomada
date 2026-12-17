@@ -12,8 +12,8 @@ CASES = {
     -32003: ("did not finish", "Call it again"),
     -32004: ("refused its input", "Fix that value"),
     -32005: ("SketchUp raised an error", "rolled back"),
-    -32006: ("was not queued", "job_status"),
-    -32007: ("stopped", "get_plan"),
+    -32006: ("was not queued", "status"),
+    -32007: ("stopped", "look"),
     -32010: ("execute_ruby is disabled", "Extensions > Plomada > Settings"),
     -32601: ("does not know", "update the Plomada extension"),
 }

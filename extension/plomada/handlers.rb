@@ -12,6 +12,7 @@ require_relative 'su/objects'
 require_relative 'su/stack'
 require_relative 'su/skp_version'
 require_relative 'su/ruby_eval'
+require_relative 'ruby_kit'
 require_relative 'su/look'
 require_relative 'su/measure'
 require_relative 'su/survey'
@@ -38,9 +39,9 @@ module Plomada
         SU::PlanReader.read(ctx.model, p['storey'].nil? ? nil : SU::Storeys.resolve(ctx.model, p['storey']))
       end
       r.read('capture_view', exclusive: true) { |p, ctx| SU::Capture.capture(ctx.model, p) }
-      r.read('measure') { |p, ctx| SU::Measure.run(ctx.model, p) }
-      r.read('inspect') { |p, ctx| SU::Survey.run(ctx.model, p) }
-      r.read('slice') { |p, ctx| SU::Slice.run(ctx.model, p) }
+      r.read('measure', slow: true) { |p, ctx| SU::Measure.run(ctx.model, p) }
+      r.read('inspect', slow: true) { |p, ctx| SU::Survey.run(ctx.model, p) }
+      r.read('slice', slow: true) { |p, ctx| SU::Slice.run(ctx.model, p) }
       r.read('save_model', exclusive: true) { |p, ctx| SU::Saver.schedule(ctx.model, p) }
     end
 

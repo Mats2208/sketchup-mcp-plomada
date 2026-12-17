@@ -24,7 +24,8 @@ module Plomada
     EPS = 1e-4            # inches; a box that moved less is the same box
     FAR_MM = 2_000_000.0  # a piece larger or farther than this is probably in the wrong unit
     TINY_MM = 1.0
-    NOTHING = 'no change seen in the model'
+    NOTHING = 'no change seen in groups, components, loose geometry, scenes, tags or materials. Not watched: shadows, ' \
+              'style and camera (undo does not revert them), the colour of a material and attributes (undo does)'
 
     module_function
 

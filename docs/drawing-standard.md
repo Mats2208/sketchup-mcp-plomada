@@ -120,8 +120,9 @@ places catalogue blocks. A scaled or mirrored insert is skipped with a warning.
 
 Warned by name, never guessed: an entity of a type its layer does not take, a layer that starts with `PLOMADA-` but
 is not in this table (`PLOMADA-MUROS-200`, `PLOMADA-VENTANA-900`), a bare entity on `PLOMADA-RAMPA` (a ramp's `z_end`
-travels only in XDATA), slab holes on `PLOMADA-LOSA-HUECO` (only a slab's `PLOMADA` record names its holes). Entities
-on any other layer are ignored, so the drawing can carry dimensions, hatches, text and title blocks freely.
+travels only in XDATA) or on `PLOMADA-OBJETO` (so do an object's block, height and model), slab holes on
+`PLOMADA-LOSA-HUECO` (only a slab's `PLOMADA` record names its holes). Entities on any other layer are ignored, so the
+drawing can carry dimensions, hatches, text and title blocks freely.
 
 ## Telling an AutoCAD MCP what to draw
 

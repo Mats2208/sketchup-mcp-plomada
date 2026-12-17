@@ -79,7 +79,7 @@ module Plomada
     # One flight: +n+ risers starting at +origin+ (midpoint of its bottom riser,
     # stair frame) going +dir+, spanning +across+ [t0, t1] to the left of dir,
     # rising from +z0+. Its profile in (s along dir, z):
-    # steps (0,z0+r) (g,z0+r) (g,z0+2r) ... up to ((n-1)g, z0+nr), then down the
+    # steps (0,z0+r) (g,z0+r) (g,z0+2r) ... up to ((n-1)g, z0+(n-1)r), then down the
     # soffit, parallel to the pitch and +waist+ below the nosing line, to the
     # level z0 (clipped at s = 0).
     # A flight of one riser has no tread: it is the step up onto the floor or
@@ -92,19 +92,26 @@ module Plomada
       steps = [[0.0, z0 + r]]
       (1...n).each do |k|
         steps << [k * g, z0 + (k * r)]
-        steps << [k * g, z0 + ((k + 1) * r)]
+        steps << [k * g, z0 + ((k + 1) * r)] if k < n - 1 # the last riser is the edge of the floor or landing above
       end
       slope = r / g
       drop = waist * Math.sqrt(1.0 + (slope * slope)) # vertical waist under a sloped soffit
       under_top = top - drop
       s_bottom = run - ((under_top - z0) / slope)
+      tread = z0 + ((n - 1) * r)
+      tail = [run, under_top]
+      if under_top >= tread - 1e-6 # a riser taller than the concrete is thick: the soffit meets the last tread
+        tail = [run - ((under_top - tread) / slope), tread]
+        steps.pop
+      end
       profile =
         if s_bottom.positive?
           # The soffit reaches the base level: a solid wedge under the lower steps.
-          [[0.0, z0]] + steps + [[run, under_top], [s_bottom, z0]]
+          [[0.0, z0]] + steps + [tail, [s_bottom, z0]]
         else
-          # The soffit meets the first riser above the base (short flights off a landing).
-          [[0.0, under_top - (run * slope)]] + steps + [[run, under_top]]
+          # The soffit would meet the first riser above the base (a riser taller than the concrete is thick): it
+          # comes down to the base, so the flight stands on it.
+          [[0.0, z0]] + steps + [tail]
         end
       profile = dedupe_profile(profile)
       profile = profile.reverse if signed_area(profile).negative?

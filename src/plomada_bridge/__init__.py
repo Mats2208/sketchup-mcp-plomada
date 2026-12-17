@@ -1,3 +1,3 @@
 """Plomada bridge: a stdio MCP server that drives the Plomada SketchUp extension."""
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"

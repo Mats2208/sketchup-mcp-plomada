@@ -5,15 +5,17 @@
 | Symptom | Meaning | Do |
 |---|---|---|
 | `status` fails: connection refused / no token | SketchUp is closed, or the extension is not loaded | Ask the user to open SketchUp 2025 Pro. The extension shows under Extensions → Plomada. |
-| "SketchUp is not responding" | A modal dialog is open (save prompt, error box, update notice), or a long native call is running | Ask the user to close the dialog. Then call `status` again. |
+| "SketchUp is not responding" | A modal dialog is open (save prompt, error box, update notice) | Ask the user to close the dialog. Then call `status` again. |
+| "SketchUp is busy, not hung" | A script, an export or a survey is running; it says which and how long it has left | Wait, and call `status` again. |
 | A mutating call timed out | Unknown outcome: it may have finished | `status` and `get_plan` first. Retry only if the change is absent. |
 | `capabilities.pro: false` | SketchUp Make or Free | Plomada needs the Pro Ruby API: export, PBR, and `entities.build` for speed. |
 | "Some Extensions Failed to Load" on startup | A syntax error in a hand-edited extension | Reinstall the `.rbz` from Releases. |
 
 ## Refusals (the model is untouched)
 
-Every refusal names the record, the field and the measure. Fix the plan and call again. **Don't**
-retry the same input, and don't fall back to `execute_ruby`.
+Every refusal of the plan builders names the record, the field and the measure. Fix the plan and call
+again; the same input gives the same refusal. If the shape is right and the builder cannot make it, write
+that part in Ruby with `execute_ruby`.
 
 | Message contains | Fix |
 |---|---|
@@ -58,17 +60,19 @@ Plomada: models from 3D Warehouse keep their own terms.
 ## Performance and output
 
 - A one-storey house builds in about 1 s. A complete house with a library and a site took 14 s.
-- `capture_view`, exports and drawings are native calls: the UI may stall briefly.
-- **OBJ with library models is heavy.** One complete house gave a 258 MB file in 122 s, with SketchUp
+- Images, exports and drawings are native calls: the UI may stall briefly.
+- **For Blender, export GLB.** OBJ with library models is heavy: one complete house gave a 258 MB file in 122 s, with SketchUp
   frozen meanwhile. Warn the user and export once. Collapse groups before importing into Blender.
 - **`export_model` skp** needs a model that was saved at least once. Never trigger a Save dialog.
 
 ## Limits to tell the user up front
 
 - **Platform:** Windows, SketchUp 2025 Pro tested. 2024 and 2026 are targeted but not equally tested.
+The plan builders, not Ruby, have these limits:
+
 - **Stairs are massing:** solid flights, no railings.
 - **Curves:** no arched openings on curved walls; no double curvature; no structural design (a
   cantilever is as long as its outline).
 - **Site:** flat terrain, ground storey only. `get_plan` doesn't return the site.
-- **Inference (`plan_from_dxf`):** it is a draft. Hatches, blocks and unusual drawing styles can be
-  missed, so always read the report.
+- **Inference (`plan_from_dxf`, `cad_hypotheses`):** it is a guess. Hatches, blocks and unusual drawing
+  styles can be missed: contrast it with `cad_image` and `cad_measure`.

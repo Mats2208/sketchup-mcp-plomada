@@ -1,220 +1,225 @@
 ---
 name: plomada
 description: >-
-  Use when building or editing architecture in SketchUp through the Plomada MCP (tools build_plan,
-  build_from_autocad, plan_from_dxf, write_plan_dxf, add_wall, add_opening, auto_scenes,
-  export_drawings...): turning an AutoCAD/DXF/DWG floor plan, a plan drawn by ANY AutoCAD MCP, an
-  architect's ordinary drawing, a plan image, or just a prompt into an exact 3D building with real
-  openings, storeys, curved walls, slabs, balconies, railings, roofs, stairs, furniture and site; and
-  going the other way, from a prompt to an AutoCAD drawing. This is the authoritative operating guide:
-  which input route to pick, the exact plan format (PlanInput, millimetres, bulges), every tool and its
-  rules, and what Plomada refuses and why. Load it before driving Plomada so you act from verified
-  facts, not guesses.
+  Use when modelling or reviewing architecture in SketchUp through the Plomada MCP (execute_ruby, look, measure,
+  inspect, compare, cad_overview, cad_image...): turning a CAD drawing (DXF/DWG), a plan image or a plain request into
+  a 3D building; adding to or correcting any .skp; understanding a drawing before modelling it; producing drawings,
+  images or a GLB for Blender from a model; or going from a request to an AutoCAD or Revit plan. Explains how to work
+  (understand, reason, create freely in Ruby, look and measure, correct), with Ruby that runs, what to ask each tool,
+  and the traps.
 ---
 
-# Plomada: operating guide
+# Plomada: model by reasoning, in Ruby, with feedback
 
-Plomada is an MCP server (`plomada-mcp`, a Python stdio bridge) plus a SketchUp extension. The bridge
-reads plans, validates them and sends them over loopback TCP to the extension, which builds the
-geometry inside a running **SketchUp 2025 Pro on Windows**. One tool call is one SketchUp undo step.
+Plomada is an MCP server plus a SketchUp extension. It gives you three things: eyes on a CAD drawing, your own Ruby
+running inside SketchUp, and eyes and a ruler on what you made. The building is your work: no tool here designs it.
 
 ```
-you ──▶ plomada-mcp (stdio) ──▶ 127.0.0.1 TCP + token ──▶ Plomada extension (pump in SketchUp) ──▶ model
-         reads DXF/DWG, validates                            solves walls, cuts openings, builds
+understand  ->  reason  ->  create  ->  look and measure  ->  correct
+cad_* tools     you         execute_ruby  look, measure,       the script, where the error starts
+                                          inspect, compare
 ```
 
-The DXF/DWG readers, `plan_from_dxf`, `write_plan_dxf` and `preview_plan` run in the bridge and work
-with SketchUp closed. Everything else needs SketchUp open with the extension loaded.
+## How to work
 
-## Prime directives
+1. **`status`.** SketchUp is there, with which file, and what is it doing. Work on a copy of somebody's model.
+2. **Understand before drawing.** From a CAD file: `cad_overview`, then `cad_image` of the zone, then `cad_query` and
+   `cad_measure` for what matters. From a request: write the programme, the levels and the main dimensions first.
+   Say what each thing is (this pair of lines is a wall of 200, that arc is a bay window, those lines are the edge of
+   the slab above) and what you are assuming.
+3. **A drawing is evidence, not an order.** It can be wrong, old, or silent about heights. Where it is unclear, decide
+   with a reason and say so. Building a wall only because there are two lines is how bad models are made.
+4. **Create in Ruby, in parts.** One script per part (walls of a floor, slabs, joinery, roof, site), in files you keep.
+   Data on top (levels, axes, openings), geometry below. Each script erases its own groups by name and redoes them.
+5. **Look and measure after each part.** A sheet from `look`, three or four numbers from `measure`. Then correct the
+   script, not the symptom.
+6. **Go past the massing.** What makes a model read as a building is drawn by hand: depth of the openings, frames,
+   sills, the edge of the slab, a cornice or a drip, the way the roof ends, the ground, what surrounds it. Agree with
+   the user how far to go.
+7. **Deliver.** `save_model`, then `export_drawings` or `export_model`.
 
-1. **Millimetres, always.** Every coordinate, length, height and offset is mm. Areas are mm².
-   A plan in metres is wrong by 1000×: convert first, or pass `units` to the readers.
-2. **Do not invent.** Tool names, parameters, record fields, materials, tags and catalogue items come
-   from this skill, its references or a tool result. If something isn't here, say so; don't guess.
-3. **`status` first.** It must report `protocol 1` and `capabilities.pro: true`. "SketchUp is not
-   responding" means a modal dialog is open in SketchUp: ask the user to close it.
-4. **One mutating call at a time, never blind retries.** If a build times out or the connection drops,
-   its outcome is unknown: call `status` or `get_plan` before calling again.
-5. **Look after every build.** Call `capture_view(view="fit")` and read the result's `warnings`. A plan
-   Plomada can't build is refused **before** the model is touched, and the error names the wall and
-   the exact measure. Fix the plan; don't work around the refusal.
-6. **`execute_ruby` is off** unless the user enabled it in Extensions → Plomada → Settings. Never try
-   to enable it, and never use Ruby for something a tool does (drawings, scenes, exports).
+The feedback informs and does not decide. `compare` listing a difference may be your design; `inspect` listing an open
+piece may be a lawn. Know why each one is there.
 
-## Pick the input route
+## Writing the Ruby
 
-Every route ends in the same builder. Choose by what you have:
+`execute_ruby(code=... | path=..., args={...}, label=..., capture="changes")`. The whole SketchUp API is there.
 
-| You have | Route | Calls |
-|---|---|---|
-| **AutoCAD MCP Pro** (its `arch_*` tools) | A: records | draw with `arch_*` → export DXF → `build_from_autocad(dxf_path)` |
-| **Any other AutoCAD/CAD MCP**, or a person drawing | B: layer standard | draw on the `PLOMADA-*` layers → save DXF/DWG → `build_from_autocad(dxf_path)` |
-| **An existing drawing** (architect's DXF/DWG: plain lines, arcs, text) | C: inference | `plan_from_dxf(path)` → read the report → fix the plan → `build_plan(plan)` |
-| **Only a prompt / a brief** | D: plan JSON | write the PlanInput → `preview_plan` → `build_plan`; `write_plan_dxf(open=true)` for the AutoCAD drawing |
-| **An image or PDF of a plan** | E: read it yourself | measure it into a PlanInput (state every assumption) → `preview_plan` → confirm with the user → `build_plan` |
+- The API works in **inches**: `2800.mm`, `3.m`. Values come back with `length.to_mm`. Answers from Plomada are in mm.
+- A run is **one undo step**, and answers with `changes`: what was created, replaced, moved or deleted, with boxes in
+  mm, and warnings (open solids, loose geometry, duplicates, hidden tags). Read it: it often says the mistake.
+- An error gives the file, the line and the excerpt, and the model goes back to how it was.
+- Modules and constants stay for later runs; local variables and methods do not. Put your helpers in a module, in a
+  file, and `load` it at the top.
+- `changes` does not watch shadows, style or camera, and `undo` does not revert them: check them with `look`.
 
-- **A and B are exact.** The drawing *is* the data, so what gets built is what was drawn.
-- **C is a draft.** Never build an inferred plan whose report still lists unresolved items without
-  telling the user what you assumed.
-- **D and E are as good as your plan JSON.** Use `preview_plan` to check it before building, and keep
-  the JSON: it is the source of truth for later edits.
+A piece by hand. A group per piece, erased by name first, faces up before `pushpull`:
 
-Details, examples and the full layer standard: [reference/routes.md](reference/routes.md).
+```ruby
+m = Sketchup.active_model
+m.entities.grep(Sketchup::Group).select { |g| g.name == 'Bench' }.each(&:erase!)
+bench = m.entities.add_group
+bench.name = 'Bench'
+bench.layer = m.layers['Furniture'] || m.layers.add('Furniture')
+wood = m.materials['Cumaru'] || m.materials.add('Cumaru')
+wood.color = Sketchup::Color.new(122, 84, 58)
 
-## A real architect's sheet (0.7)
-
-Students and studios hand over **one DWG with every floor side by side**, walls as plain lines,
-glazed façades, column blocks, furniture blocks and built-in furniture drawn as linework. The 0.7 route
-takes that sheet as it is, floor by floor, **without stacking the floors** (the way the architect wants
-to look at each plan on its own):
-
-1. Find each floor's box in drawing units (the axes, the floor titles, `drawing_info` of an AutoCAD MCP).
-2. `plan_from_dxf(path, region=[xmin, ymin, xmax, ymax], layers={walls, doors, windows, rooms, columns,
-   furniture, ignore}, extras=true)`: walls and openings as before, plus `columns` (exact outlines),
-   `curtain_walls` (glazing outside the walls), `objects` (every furniture block where it is drawn, with
-   its name, insert, rotation and footprint box, and built-in furniture linework as benches, counters and
-   tables) and the floor `slabs`. Walls that are stubs or a column's own faces are dropped and reported.
-3. `build_plan(plan, storey=<floor>, elevation=0, roof="none", repair=true, furniture="library")`: every
-   floor at elevation 0 lands where it is drawn, next to the others. `repair=true` fixes the junctions a real
-   drawing leaves ambiguous (an end 135 mm past an axis, a door running into a corner) and lists each fix in
-   `repairs`.
-4. `add_underlay(path, name=<floor>, region=..., skip_layers=[axes, section lines, people])`: the drawing
-   itself flat under the floor (tag `Referencia_CAD`), so the 3D can be checked line by line against the 2D.
-5. What the drawing only implies (tiered seating drawn as hatch bands, a sunken stage, a mezzanine): measure
-   it and add `slabs` with `top_offset` (one per step) to the plan before building; tell the user.
-6. `save_model()`: never File > Save or `execute_ruby` to save (SketchUp 2025's "Purge Unused?" dialog
-   blocks Plomada).
-
-**What extras reads from context (0.7), so check these in the report and the captures:**
-- *Vegetation by size and place, never by block name*: a canopy of 3 m or more is a tree (`VEG_ARBOL_GRANDE`
-  from 5.5 m, else `VEG_ARBOL_MEDIANO`), 1-3 m outside the slab a shrub (`VEG_ARBUSTO`), else a potted plant
-  (`VEG_MACETA_GRANDE` / `_CHICA`); a trunk block inside a canopy merges into it. Map one model per `VEG_*` key.
-  An unnamed block counts as vegetation by its drawing (hundreds of short segments) only when tree-sized or on a
-  vegetation layer.
-- *Linework furniture by its neighbours*: two or more seats around a piece make it a table (750); a lone
-  rectangle 1.85-2.25 m long is a bed (500); a small round piece a stool (450); 50 cm or deeper against a wall
-  a counter (900), and a free counter with no sink or hob a table; a piece holding other pieces over 30 % of
-  it is a rug (15 mm); linework drawn around a block that fills it is that block's outline (dropped). Built-in
-  pieces close against wall faces (a counter drawn with three lines).
-- *Basins and hobs* sit in the counter under them; a wall basin with none hangs at 400 mm.
-- *Door blocks outside any wall opening* (shaft fronts, cubicles) become closed leaves, hinged at the swing
-  arc's centre, closed toward the arc end the drawn leaf does not reach.
-- *Short thick wall pieces against a column* are built as solid columns, never walls with a window.
-
-**From the sheet to one building.** Keep the side-by-side model; `save_model(path=<new file>)` and, in the
-copy, `stack_storeys(storeys=[{name, elevation, copies}], reference=<ground floor>, site_storey=<ground>)`.
-Floors align by their columns (check `offsets.matched_columns`: every floor should match most of its
-columns; confirm against a core element such as the stair block). Elevations are cumulative storey heights
-plus slab; a typical floor drawn once (N09-13) is given as `copies`.
-
-**Mezzanines and stairs the drawing only projects** (lines on a projection layer): a slab record with
-`top_offset` (up to 6 m) and a hole over its stair, a railing `on` it, and the stair as step slabs or a
-`stairs` record measured from the stair block.
-
-**Review like an architect, floor by floor.** After each floor: a top view beside the CAD crop and two or
-three close views (`capture_view`); name what is wrong, fix the rule or add the missing piece to the plan,
-rebuild that floor, look again. Never rebuild every floor blind.
-
-**Furniture that looks right.** Objects take the library model mapped to their **block name** in
-`mapa_componentes.json` → `designcenter`. Look at the block in its own axes to find its front (where a
-person faces it); models face −y; set `rot` (front −y: 0, +x: 90, +y: 180, −x: 270) so chairs around a round
-table all face its centre. `fit`: `real` (own size, centred in the block), `footprint` (scaled into the
-block), `stretch` (fills the block in plan, keeps its height). Check a crowded room in `capture_view` before
-building every floor. Without a model an object is its outline extruded to the height its category gives.
-
-## The build loop (one storey)
-
-1. `status`.
-2. Build the storey with one of:
-   - `build_from_autocad(dxf_path, storey="N00", ...)`;
-   - `build_plan(plan, storey="N00", ...)`.
-
-   Common options:
-   - `storey_height`: walls, floor to underside of the next slab, mm;
-   - `slab`: the automatic 150 mm floor slab;
-   - `roof`: `flat` | `gable` (rectangular footprint only) | `hip` (any simple outline) | `none`;
-   - `overhang`;
-   - `elevation`: explicit floor level; the default stacks on the storey below;
-   - `furniture`: `library` | `massing`;
-   - `replace`: erase what Plomada built on that storey first;
-   - `ground_level_mm`: the terrain level, from the first call.
-3. `capture_view(view="fit", style="shaded")`. Look at it, then read the result's `warnings`.
-4. Edit with the edit tools (below) instead of rebuilding, when the change is local.
-
-**Several storeys.** Build them one call per storey in order: SS, N00, N01, N02... Each one stacks on
-the one below, gets the stair well cut in its slab, and replaces the roof below. **Always pass
-`storey`** to edit tools when the model has more than one storey; they refuse without it, because wall
-ids repeat between storeys.
-
-**Then, as needed:**
-- `add_terrain(margin=2000)`;
-- `auto_scenes()`: one camera per room, four exteriors and an aerial, no coordinates needed;
-- `export_scene_images(dir, width, height, style)`;
-- `export_drawings(dir)`: plans, elevations, sections and axonometrics as PNG, all at one scale;
-- `export_model(path, "obj")` for Blender. Not FBX: SketchUp writes ASCII FBX, which Blender refuses.
-
-## Editing an existing build
-
-- `get_plan(storey)` returns the plan stored in the model. Edit from it, not from memory.
-- The edit tools all re-solve from the stored plan, as one undo step each:
-  - `add_wall`, `set_wall_height`;
-  - `add_opening`, `move_opening`;
-  - `add_slab`, `set_slab`;
-  - `add_roof`;
-  - `set_material`.
-- `undo(steps)` undoes Plomada calls. `reset_plomada` erases only what Plomada made.
-- **Never** open, create or save models through dialogs: a modal dialog freezes the pump.
-
-## The plan, in one screen
-
-Full contract with every field and default: [reference/plan-input.md](reference/plan-input.md).
-
-```json
-{
-  "walls": [
-    {"id": "EXT", "axis": [[0,0],[10000,0],[10000,8000],[0,8000]], "thickness": 200, "closed": true},
-    {"id": "INT", "axis": [[6000,0],[6000,8000]], "thickness": 120}
-  ],
-  "openings": [
-    {"id": "D1", "wall": "EXT", "opening_kind": "door", "offset": 2000, "width": 900},
-    {"id": "W1", "wall": "EXT", "opening_kind": "window", "offset": 10000, "width": 1500, "sill": 900, "height": 1200}
-  ],
-  "rooms": [
-    {"id": "R1", "name": "Living", "at": [3000, 4000]},
-    {"id": "R2", "name": "Bedroom", "at": [8000, 4000]}
-  ]
-}
+slat = lambda do |x0, y0, z0, x1, y1, z1|
+  g = bench.entities.add_group
+  f = g.entities.add_face([[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map { |x, y| [x.mm, y.mm, z0.mm] })
+  f.reverse! if f.normal.z < 0
+  f.pushpull((z1 - z0).mm)
+  g.material = wood
+end
+6.times { |i| slat.call(0, i * 75, 420, 1800, (i * 75) + 60, 450) }
+[200, 1540].each { |x| slat.call(x, 0, 0, x + 60, 435, 420) }
+{ slats: 6, height_mm: bench.bounds.depth.to_mm.round }
 ```
 
-**Walls**
-- A wall is an **axis** polyline plus a `thickness`, with `justification` `center` (default), `left`
-  or `right`, seen from the first point.
-- **Junctions.** L corners, T junctions (an axis ending *on* another wall's axis) and perpendicular X
-  crossings are solved automatically. Draw interior walls to the exterior wall's **axis**, not to its
-  face.
-- **Refused:** three or more walls ending at one point; junctions sharper than 5°; oblique X crossings.
+## The kit, when it saves you time
 
-**Curves**
-- A vertex is `[x, y]` or `[x, y, bulge]`. `bulge = tan(sweep/4)` on the segment that **starts** at that
-  vertex: positive is counter-clockwise. A quarter circle is 0.4142, a semicircle is 1.
-- **Never more than 1:** split bigger arcs.
-- The inner face radius must be 300 mm or more.
+`Plomada::Kit` is a small set of functions for what is tedious to get right: joined walls with openings, slabs with
+holes, mouldings with mitres, hip roofs, stairs, railings, glazing. **In millimetres** (no `.mm`), each returns its
+`Sketchup::Group`, which you go on editing. Use one, some or none.
 
-**Openings**
-- `offset` is the distance **along the host axis** (arc length on curves, accumulated over the
-  segments, from the axis's first point) to the near jamb.
-- Defaults: doors sill 0 and height 2100; windows sill 900 and height 1200.
+```ruby
+Plomada::Kit.help            # the list; help(:walls) explains one, with an example
+```
 
-**Everything else** is a list next to these: `stairs`, `slabs`, `railings`, `planters`, `columns`,
-`curtain_walls`, `pools`, `ramps`, `furniture` and `site`.
+Pieces take `name:` (the old one of that name is erased), `tag:`, `material:` (a name, `'#RRGGBB'` or a material) and
+`into:` (a group to draw inside). A path is `[[x, y], ...]`; `[x, y, bulge]` starts an arc, `bulge = tan(sweep / 4)`,
+positive counter-clockwise. A small house, every part idempotent:
 
-## Reference files: read on demand
+```ruby
+K = Plomada::Kit
+PLAN = [[0, 0], [9000, 0], [9000, 6500], [0, 6500]]   # axes of the outer walls
+OUTER = [[-100, -100], [9100, -100], [9100, 6600], [-100, 6600]]
+
+walls = K.walls(
+  [{ id: 'outer', path: PLAN, closed: true, openings: [
+     { id: 'D1', at: 1200, width: 1000, height: 2300 },
+     { id: 'W1', at: 5600, width: 2400, height: 1500, sill: 800 },
+     { id: 'W2', at: 11000, width: 1200, height: 2200, sill: 500, arch: 600 }] },
+   { id: 'inner', path: [[4500, 0], [4500, 6500]], thickness: 120, openings: [{ at: 3800, width: 800, height: 2100 }] }],
+  height: 2900, name: 'N00 walls', tag: 'Walls', material: K.material('Lime render', '#EDE7DB')
+)
+K.joinery(walls, name: 'N00 joinery', tag: 'Joinery')
+K.slab(OUTER, thickness: 300, name: 'N00 slab', tag: 'Slabs')
+K.sweep(OUTER, [[0, 0], [40, 0], [140, 90], [140, 150], [0, 150]], z: 2750, closed: true, name: 'Cornice', tag: 'Facade')
+K.roof(OUTER, base: 2900, pitch: 24, overhang: 500, name: 'Roof', tag: 'Roof', material: '#8F4F3B')
+
+# from here by hand: a projecting sill of stone under each window
+K.group('Sills', tag: 'Facade', material: '#B9AFA0') do |g|
+  K.openings(walls).select { |o| o[:kind] == 'window' }.each do |o|
+    K.box([-80, -(o[:thickness] / 2) - 60, -70], [o[:width] + 80, 0, 0], into: g).transform!(o[:tr])
+  end
+end
+```
+
+A form the kit does not know is plain Ruby. Compute the points, then a mesh or faces:
+
+```ruby
+K = Plomada::Kit
+SIZE = [8000.0, 5000.0]
+CELLS = [24, 14]
+height = ->(x, y) { 2600 + (700 * Math.sin(Math::PI * x / SIZE[0])) + (350 * Math.cos(2 * Math::PI * y / SIZE[1])) }
+
+mesh = Geom::PolygonMesh.new
+under, over = [0, 90].map do |lift|
+  (0..CELLS[0]).map do |i|
+    (0..CELLS[1]).map do |j|
+      x, y = SIZE[0] * i / CELLS[0], SIZE[1] * j / CELLS[1]
+      mesh.add_point(Geom::Point3d.new(x.mm, y.mm, (height.call(x, y) + lift).mm))
+    end
+  end
+end
+quad = ->(a, b, c, d) { mesh.add_polygon(a, b, c); mesh.add_polygon(a, c, d) }
+CELLS[0].times do |i|
+  CELLS[1].times do |j|
+    quad.call(over[i][j], over[i + 1][j], over[i + 1][j + 1], over[i][j + 1])
+    quad.call(under[i][j], under[i][j + 1], under[i + 1][j + 1], under[i + 1][j])
+  end
+end
+rim = (0..CELLS[0]).map { |i| [i, 0] } + (1..CELLS[1]).map { |j| [CELLS[0], j] } +
+      (0...CELLS[0]).map { |i| [i, CELLS[1]] }.reverse + (1...CELLS[1]).map { |j| [0, j] }.reverse
+rim.each_with_index do |(i, j), n|
+  k, l = rim[(n + 1) % rim.size]
+  quad.call(under[i][j], under[k][l], over[k][l], over[i][j])
+end
+
+canopy = K.group('Canopy', tag: 'Roof', material: '#E8E2D6')
+canopy.entities.add_faces_from_mesh(mesh, 12)          # 12: soft and smooth edges
+[[1000, 1300], [7000, 1300], [1000, 3700], [7000, 3700]].each_with_index do |(x, y), i|
+  top = height.call(x, y) + 40                          # the post goes into the shell
+  K.slab(K.circle([x, y], 160), thickness: top, top: top, name: "Post #{i + 1}", tag: 'Roof')
+end
+canopy.manifold?
+```
+
+Reading a model somebody else made is Ruby too, for what `inspect` does not answer:
+
+```ruby
+Sketchup.active_model.entities.grep(Sketchup::Group).map do |g|
+  b = g.bounds
+  { name: g.name, tag: g.layer.name, from: b.min, to: b.max, solid: g.manifold? }
+end
+```
+
+## What to ask each tool
+
+| Question | Tool |
+|---|---|
+| What is in this drawing? Which floors, units, levels, layers? | `cad_overview(path)`, then `cad_overview(path, zone="Z4")` |
+| Let me see it, or this corner | `cad_image(path, zone, box=[x0, y0, x1, y1])`; `marks` to point at your doubts |
+| Exact coordinates of these walls, this arc, every door | `cad_query(path, zone, layers=[...], box=[...])`; see them with `cad_image(highlight=ids)` |
+| Thickness, clear width, room areas, do the dimensions agree | `cad_measure(path, zone, cut=[[..],[..]], rooms=true, spacing=true, dimensions=true)` |
+| What might be walls, stairs, voids? What is doubtful? | `cad_hypotheses(path, zone)`: guesses, with evidence |
+| How does it look? | `look(views=["aerial", "front", "z@1500", {"eye": [x, y, 1600], "target": [...]}])` |
+| Only this piece, or without the roof | `look(only="Stairs")`, `look(hide="tag:Roof")` |
+| Is it the size I meant? Does one fit through? | `measure(items=[{"along": ...}, {"passage": ...}, {"at": ...}, {"between": [...]}])` |
+| What is there, and what looks wrong? | `inspect()`; `inspect(what="N00 *", depth=2)` |
+| Does it match the plan? | `compare(path=..., region=..., elevation=...)` with a DXF, or a plan JSON |
+| The drawing set; the file for Blender | `export_drawings(dir)`; `export_model(path, "glb")` |
+| A ready-made builder, scenes, the library, Revit | `toolbox()` |
+
+Pieces are named the same way everywhere: `"N00 walls"`, `"Sills*"`, `"House/door*"` (inside House, at any depth),
+`"tag:Roof"`, `"id:1234"`.
+
+Useful habits:
+- Coordinates of the cad_ tools are mm **local to the zone**. Plans marked `aligned` share their origin, so floors
+  stack without moving them. Model in those coordinates and `compare` will match at once.
+- Heights are rarely in a plan. Take them from a section (`levels` of its zone) or state them.
+- After each floor: `look` from above at `z@<floor + 1200>` beside `cad_image` of the same zone.
+- Straight down through the house, `measure` `along` gives every slab and clear height in one line.
+- Eye-level views (eye at 1600 over the floor) show what aerial ones hide: proportions, dark corridors, blocked doors.
+
+## Traps
+
+- **Ruby off.** `execute_ruby` runs only if the user ticks it in Extensions > Plomada > Settings. Ask for it, say what
+  for, and wait. Do not look for another way in.
+- **Loose geometry merges.** Pieces that touch in the same context fuse, and SketchUp may hang on big ones. A group
+  per piece, always.
+- **Dialogs freeze SketchUp** and nobody may be there to close them. `messagebox`, `inputbox`, file panels,
+  `Model#save`, opening files and quitting are refused. Save with `save_model` (a path the first time).
+- **Faces look down.** `add_face` on the ground gives a face whose normal points down: `reverse!` it before
+  `pushpull`, or the box grows the wrong way.
+- **A group's material** colours only faces without one of their own.
+- **Units.** A box of 71120 mm means a `2800` without `.mm`. The kit is the opposite: plain millimetres.
+- **Long runs.** The default limit is 60 s (`deadline_s`, up to 600). While a script or an export runs, SketchUp
+  answers nothing; `status` says it is busy and for how long. Split what takes minutes.
+- **Outcome unknown.** A call that timed out may have run: `status`, then `look`, before repeating it.
+- **Trees, cars and furniture** weigh more than the building. Place components (`add_instance`), not copies.
+
+## With the plan as data
+
+For a plain floor, or when the plan must also exist as DXF or in Revit, there are parametric builders: a plan in JSON
+goes to `build_plan`, and comes back with `get_plan`. They run through `toolbox` and are one option among others.
 
 | Read | When |
 |---|---|
-| [reference/routes.md](reference/routes.md) | choosing or running an input route: AutoCAD MCP Pro, any CAD via the layer standard, inference from an ordinary drawing, prompt → plan → AutoCAD, image → plan |
-| [reference/plan-input.md](reference/plan-input.md) | writing or fixing plan JSON: every record, field, default and limit, with a curved multi-storey example |
-| [reference/tools.md](reference/tools.md) | choosing a tool or its arguments: the full catalogue with defaults |
-| [reference/revit.md](reference/revit.md) | taking a plan to Revit through the Horizun Revit MCP: `revit_batches`, its stages, refs and what does not map |
-| [reference/troubleshooting.md](reference/troubleshooting.md) | a refusal, a warning, a timeout, a wrong-looking model, the furniture library |
+| [reference/builders.md](reference/builders.md) | working with plans as data: routes, several storeys, a sheet with every floor, editing |
+| [reference/plan-input.md](reference/plan-input.md) | writing plan JSON: every record, field, default and limit |
+| [reference/routes.md](reference/routes.md) | drawings made as data (AutoCAD MCP Pro records, the `PLOMADA-*` layers) and back to CAD |
+| [reference/tools.md](reference/tools.md) | the catalogue of the tools in the toolbox, with their arguments |
+| [reference/revit.md](reference/revit.md) | taking a plan to Revit |
+| [reference/troubleshooting.md](reference/troubleshooting.md) | a refusal, a timeout, the component library |

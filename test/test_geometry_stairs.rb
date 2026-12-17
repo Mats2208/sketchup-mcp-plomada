@@ -33,13 +33,19 @@ class TestGeometryStairs < Minitest::Test
     assert_in_delta 630.0, lay[:blondel], 1e-9
     zs = lay[:pieces][0][:faces].flatten(1).map { |p| p[2] }
     assert_in_delta 0.0, zs.min, 1e-9
-    assert_in_delta 2975.0, zs.max, 1e-9
+    assert_in_delta 2800.0, zs.max, 1e-9, 'the last riser is the edge of the floor above, not a loose sheet'
     # Pointing north (90 deg) from (1000, 2000): 1000 wide in x, (17 - 1) * 280 = 4480 long in y.
     (xs, ys) = bbox(lay[:footprint])
     assert_in_delta 500.0, xs[0], 1e-6
     assert_in_delta 1500.0, xs[1], 1e-6
     assert_in_delta 2000.0, ys[0], 1e-6
     assert_in_delta 6480.0, ys[1], 1e-6
+  end
+
+  def test_a_riser_taller_than_the_concrete_is_thick_still_closes
+    lay = G.stair_layout(stair, waist: 60.0)
+    assert_solid lay[:pieces][0]
+    assert_in_delta 2800.0, lay[:pieces][0][:faces].flatten(1).map { |p| p[2] }.max, 1e-9
   end
 
   def test_l_stair_has_two_flights_and_a_landing_at_half_height

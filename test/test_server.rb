@@ -36,6 +36,7 @@ class TestServer < Minitest::Test
     @model = Fakes::Model.new
     @audit = Fakes::Audit.new
     @allow_ruby = false
+    @busy = []
     @server = build_server(Plomada::CONFIG)
   end
 
@@ -46,6 +47,7 @@ class TestServer < Minitest::Test
       @clock.advance(20)
       { 'slow' => true }
     end
+    registry.read('survey', slow: true) { |_p, _c| { 'busy' => @busy.last } }
     registry.read('capture_view', exclusive: true) { |_p, _c| { 'image' => true } }
     registry.job('build') do |params, ctx|
       raise Plomada::InvalidParams, 'steps must be greater than 0, got 0' if params['steps']&.zero?
@@ -60,7 +62,8 @@ class TestServer < Minitest::Test
         model: -> { @model }, undo: ->(m) { m.undo }, audit: @audit, log: ->(_m) {},
         mark: ->(m, job) { m.events << [:mark, job.id] },
         capabilities: { 'pro' => true, 'entities_build' => true, 'pbr' => true, 'fbx_export' => true },
-        allow_ruby: -> { @allow_ruby }
+        allow_ruby: -> { @allow_ruby },
+        busy: ->(method, label = nil, limit = nil) { @busy << [method, label, limit].compact }
       }
     )
     server.start
@@ -287,6 +290,25 @@ class TestServer < Minitest::Test
     st = watcher.response(9)['result']
     assert_equal 'j1', st['job']['job_id']
     assert_equal 2, @model.entities.size, 'the job advanced exactly one more step'
+  end
+
+  def test_long_work_is_announced_and_the_announcement_goes_away
+    sock = connect
+    request(sock, 1, 'survey', {}, deadline_ms: 90_000)
+    ticks
+    assert_equal ['survey', 'survey', 90.0], sock.response(1)['result']['busy']
+    assert_empty @busy.last
+    request(sock, 2, 'build', { 'steps' => 3 })
+    ticks
+    request(sock, 3, 'survey')
+    ticks
+    assert_equal 'build', @busy.last[0], 'a read between two steps gives the file back to the job'
+    ticks(2)
+    assert_empty @busy.last
+    request(sock, 4, 'echo')
+    count = @busy.size
+    ticks
+    assert_equal count, @busy.size, 'a quick read writes nothing'
   end
 
   def test_step_exception_aborts_and_reverts_the_whole_chain

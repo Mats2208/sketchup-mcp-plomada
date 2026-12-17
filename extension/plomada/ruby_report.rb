@@ -98,17 +98,20 @@ module Plomada
     end
 
     # Class, message, file, line, excerpt and the backtrace of the agent's own
-    # code: everything below the run's entry point is Plomada's and is cut.
-    def error(err, main, source, own_file = nil)
+    # code: everything below the run's entry point is Plomada's and is cut. An error raised inside +helpers+ (the
+    # kit) is shown where the agent's code called it: that is the line to fix.
+    def error(err, main, source, own_file = nil, helpers: nil)
       frames = (err.backtrace || []).filter_map { |l| frame(l) }
       last = frames.rindex { |f| f[0] == main }
       frames = (last ? frames[0..last] : []).reject { |f| f[0] == own_file }
+      refused = helpers && err.class.name.to_s.start_with?('Plomada::') # the kit said no: how it got there is noise
+      frames = frames.reject { |f| f[0].start_with?(helpers) } if refused
       message = utf8(err.message).strip
       if err.is_a?(SyntaxError) && (m = message.match(/^(.+?):(\d+): /))
         frames.unshift([m[1], m[2].to_i, nil])
       end
       out = { 'class' => err.class.name, 'message' => "#{message}#{suggestion(err)}"[0, 4000] }
-      file, line = frames.first
+      file, line = frames.find { |f| helpers.nil? || !f[0].start_with?(helpers) } || frames.first
       if file
         out['file'] = file
         out['line'] = line

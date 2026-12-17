@@ -310,3 +310,27 @@ def test_preview_fits_the_page_to_what_is_drawn_not_to_off_or_frozen_layers(hide
     msp.add_line((1e6, 1e6), (1e6 + 10, 1e6), dxfattribs={"layer": "OCULTA"})  # ezdxf does not draw it
     _, w, h = preview.render(doc, 800)
     assert h == pytest.approx(w * 4500 / 5000, rel=0.05)
+
+
+def test_a_plan_with_objects_is_written_and_read_back(tmp_path):
+    seat = {
+        "id": "O1",
+        "name": "SILLA 01",
+        "outline": [[1000, 1000], [1450, 1000], [1450, 1450], [1000, 1450]],
+        "at": [1225, 1225],
+        "rotation": 90.0,
+        "box": [-225, -225, 225, 225],
+        "height": 800,
+        "category": "seat",
+    }
+    plan = Plan.model_validate(
+        {"walls": [{"id": "W", "axis": BOX, "thickness": 200, "closed": True}], "objects": [seat]}
+    )
+    for style in ("records", "drawing"):
+        out = write_plan(plan, tmp_path / f"{style}.dxf", style)
+        assert "PLOMADA-OBJETO" in out["layers"]
+        back = read_plan(out["path"]).plan
+        assert [o.wire() for o in back.objects] == [o.wire() for o in plan.objects]
+    assert "A-FURN" in out["layers"]
+    lost_ones = write_plan(plan, tmp_path / "layers.dxf", "layers")["lost"]
+    assert any("O1 left out" in row for row in lost_ones)

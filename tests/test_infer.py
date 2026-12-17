@@ -566,7 +566,7 @@ def test_the_tool_works_with_sketchup_closed_and_feeds_build_plan(run, tmp_path,
 
     tool, inferred, dwg, bad = run(offline())
     assert tool.annotations.read_only_hint is True and tool.annotations.destructive_hint is False
-    assert "build_plan" in tool.description and "never build a plan" in tool.description
+    assert "a guess" in tool.description and "tell the user what was assumed" in tool.description
     assert not inferred.is_error
     out = inferred.structured_content
     assert set(out) == {"plan", "report"} and out["report"]["verdict"].startswith("draft: 4 walls, 4 doors, 7 windows")

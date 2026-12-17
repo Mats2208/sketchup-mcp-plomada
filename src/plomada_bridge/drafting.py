@@ -53,6 +53,7 @@ DOC_LAYERS: dict[str, tuple[int, int]] = {
     "A-COLS-PATT": (8, 0),  # column hatch
     "A-PLNT": (3, 18),  # planters
     "A-POOL": (5, 25),  # pools
+    "A-FURN": (8, 18),  # furniture and equipment outlines
 }
 GARAGE_DOOR_MIN_WIDTH_MM = 2200.0  # as the extension's garage_door_min_width_mm: drawn as a sectional door
 GARAGE_DOOR_TRACK_MM = 2200.0  # overhead track depth when the opening gives no height
@@ -484,6 +485,9 @@ def _structure(msp: Modelspace, plan: Plan) -> int:
         for d in (r.width / 2.0, -r.width / 2.0):
             _pl(msp, faces.face(d, 0.0, faces.length), "A-FLOR-RAMP")
             count += 1
+    for o in plan.objects:
+        _pl(msp, o.outline, "A-FURN", closed=True)
+        count += 1
     return count
 
 

@@ -83,6 +83,7 @@ RECORD_LAYERS = {
     "planter": "PLOMADA-JARDINERA",
     "pool": "PLOMADA-PILETA",
     "ramp": "PLOMADA-RAMPA",
+    "object": "PLOMADA-OBJETO",
 }
 STANDARD_LAYERS = {"room": "PLOMADA-AMBIENTE", "furniture": "PLOMADA-MUEBLE"}
 DATA_COLOUR = 8  # ACI grey of the data layers in the drawing and layers styles
@@ -279,6 +280,10 @@ def _standard(doc: Drawing, msp: Modelspace, plan: Plan) -> tuple[int, list[str]
             if kind == "ramp":
                 out.append(f"ramps[{i}] {record.id} left out: a ramp's z_end travels only in XDATA")
                 skipped.add(("ramps", record.id))
+                continue
+            if kind == "object":
+                out.append(f"objects[{i}] {record.id} left out: its block, height and model travel only in XDATA")
+                skipped.add(("objects", record.id))
                 continue
             layer = RECORD_LAYERS[kind]
             if kind == "column" and record.outline is None:

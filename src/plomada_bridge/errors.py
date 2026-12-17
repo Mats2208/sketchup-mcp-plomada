@@ -41,14 +41,15 @@ class NotResponding(BridgeError):
 
 
 class Busy(NotResponding):
-    """SketchUp is not hung: it is running an execute_ruby, and nothing else is answered until it ends."""
+    """SketchUp is not hung: it runs something long (a script, an export) and answers nothing until it ends."""
 
     def __init__(self, info: dict[str, Any]) -> None:
         self.info = info
         tail = (
             "it ends by itself at its limit; call status again"
             if info["left_s"] > 0
-            else "it is past its limit, inside a single SketchUp operation that cannot be interrupted; give it time"
+            else "it is past its limit, inside a single SketchUp operation that cannot be interrupted: give it time, "
+            "or look for a dialog in SketchUp"
         )
         BridgeError.__init__(
             self,
@@ -110,9 +111,9 @@ def _describe_code(err: SketchUpError, tool: str) -> str:
             tail = "Its changes to the model were rolled back; check the input or call status."
         return f"SketchUp raised an error during {tool} (-32005): {msg}. {tail}"
     if code == QUEUE_FULL:
-        return f"{tool} was not queued (-32006): {msg}. Wait for the running job (job_status) and retry."
+        return f"{tool} was not queued (-32006): {msg}. Wait for the running job (status shows it) and retry."
     if code == MODEL_CHANGED:
-        return f"{tool} stopped (-32007): {msg}. Call get_plan to see what is in the model before retrying."
+        return f"{tool} stopped (-32007): {msg}. Look at what is in the model (look, inspect) before retrying."
     if code == RUBY_DISABLED:
         return (
             "execute_ruby is disabled (-32010). Enable 'Allow execute_ruby' in SketchUp under "
