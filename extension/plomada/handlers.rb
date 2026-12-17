@@ -12,6 +12,10 @@ require_relative 'su/objects'
 require_relative 'su/stack'
 require_relative 'su/skp_version'
 require_relative 'su/ruby_eval'
+require_relative 'su/look'
+require_relative 'su/measure'
+require_relative 'su/survey'
+require_relative 'su/slice'
 
 module Plomada
   # The wire methods the bridge calls. Reads answer within the tick; jobs run
@@ -34,6 +38,9 @@ module Plomada
         SU::PlanReader.read(ctx.model, p['storey'].nil? ? nil : SU::Storeys.resolve(ctx.model, p['storey']))
       end
       r.read('capture_view', exclusive: true) { |p, ctx| SU::Capture.capture(ctx.model, p) }
+      r.read('measure') { |p, ctx| SU::Measure.run(ctx.model, p) }
+      r.read('inspect') { |p, ctx| SU::Survey.run(ctx.model, p) }
+      r.read('slice') { |p, ctx| SU::Slice.run(ctx.model, p) }
       r.read('save_model', exclusive: true) { |p, ctx| SU::Saver.schedule(ctx.model, p) }
     end
 
@@ -58,6 +65,7 @@ module Plomada
       r.job('auto_scenes') { |p, ctx| SU::Scenes.auto(p, ctx) }
       r.job('axonometric_scenes') { |p, ctx| SU::Scenes.axonometric(p, ctx) }
       r.job('export_scene_images') { |p, ctx| SU::Scenes.export_images(p, ctx) }
+      r.job('look') { |p, ctx| SU::Look.job(p, ctx) }
       r.job('export_model') { |p, ctx| SU::Export.job(p, ctx) }
       r.job('export_drawings') { |p, ctx| SU::Drawings.job(p, ctx) }
       r.job('library_prepare') { |p, ctx| SU::LibraryPrep.job(p, ctx) }

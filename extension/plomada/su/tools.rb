@@ -6,7 +6,9 @@ require 'tmpdir'
 require_relative 'kit'
 require_relative 'build'
 require_relative '../jobs'
+require_relative 'stage'
 require_relative '../clock'
+require_relative '../gltf'
 
 module Plomada
   module SU
@@ -554,7 +556,7 @@ module Plomada
     end
 
     module Export
-      FORMATS = %w[skp fbx obj].freeze
+      FORMATS = %w[skp fbx obj glb].freeze
 
       module_function
 
@@ -569,24 +571,64 @@ module Plomada
           raise InvalidParams, 'the model has never been saved, so SketchUp cannot write a copy of it; save it once ' \
                                'in SketchUp (File > Save As), then call export_model again'
         end
+        sides = { 'only' => params['only'], 'hide' => params['hide'] }.compact
+        raise InvalidParams, 'only and hide do not work with skp: it copies the whole file' if format == 'skp' && !sides.empty?
+
+        only = sides['only'] && Pick.find(model, sides['only'], 'only')
+        hide = sides['hide'] ? Pick.find(model, sides['hide'], 'hide') : []
+        checked = {}
         units = [["export #{format}", lambda {
           FileUtils.mkdir_p(File.dirname(path))
-          ok = case format
-               when 'skp' then model.save_copy(path)
-               when 'fbx' then model.export(path, { show_summary: false })
-               # One-sided faces: two-sided ones come into Blender as a second, reversed copy of every face.
-               else model.export(path, { show_summary: false, triangulated_faces: true, doublesided_faces: false,
-                                         edges: false, texture_maps: true })
+          was = File.file?(path) ? [File.mtime(path), File.size(path)] : nil
+          t0 = Clock.now_ms
+          ok = if format == 'skp' then model.save_copy(path)
+               elsif sides.empty? then write(model, format, path)
+               else
+                 Stage.use(model, label: 'Plomada: export') do
+                   Stage.isolate(model, only) if only
+                   Stage.hide(hide)
+                   write(model, format, path)
+                 end
                end
           unless ok
             raise Error.new(Codes::SKETCHUP, "export to #{format.upcase} returned false for #{path}; the " \
                                              "#{format.upcase} exporter may be missing from this SketchUp edition")
           end
           raise Error.new(Codes::SKETCHUP, "export to #{format.upcase} reported success but wrote no file at #{path}") unless File.file?(path)
+          if was && was == [File.mtime(path), File.size(path)]
+            raise Error.new(Codes::SKETCHUP, "export to #{format.upcase} reported success but the file at #{path} is still the old one")
+          end
+
+          checked['took_ms'] = (Clock.now_ms - t0).round
+          checked['contents'] = Gltf.summary(path) if format == 'glb'
         }]]
         UnitJob.new("Plomada: export #{format}", units, operation: false) do
-          { 'path' => path, 'format' => format, 'bytes' => File.size(path), 'warnings' => SU.stray_figure_warnings(model) }
+          out = { 'path' => path, 'format' => format, 'bytes' => File.size(path) }.merge(checked)
+          left = format == 'skp' || only ? [] : left_out(model)
+          out['left_out'] = left unless left.empty?
+          out.merge('warnings' => only ? [] : SU.stray_figure_warnings(model))
         end
+      end
+
+      def write(model, format, path)
+        case format
+        when 'fbx' then model.export(path, { show_summary: false })
+        when 'glb' then model.export(path, { show_summary: false })
+        # One-sided faces: two-sided ones come into Blender as a second, reversed copy of every face.
+        else model.export(path, { show_summary: false, triangulated_faces: true, doublesided_faces: false, edges: false, texture_maps: true })
+        end
+      end
+
+      # What the exporters skip without a word: pieces on tags switched off, and hidden ones.
+      def left_out(model)
+        rows = Hash.new { |h, k| h[k] = [] }
+        Pick.walk(Pick.top(model)) do |p|
+          next true if p.shown
+
+          rows[p.entity.hidden? ? 'hidden' : "tag #{p.tag} (off)"] << p.path
+          false
+        end
+        rows.map { |why, names| { 'why' => why, 'pieces' => names.size, 'such_as' => names.uniq.first(5) } }
       end
     end
   end

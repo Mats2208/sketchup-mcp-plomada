@@ -32,6 +32,7 @@ from .dxf import DxfPlanError, load_drawing, read_plan
 from .dxfwrite import build_doc, write_plan
 from .errors import NOT_RESPONDING, BridgeError, Busy, NotResponding, Unreachable, describe
 from .extras import check_region, in_region, underlay_segments
+from .feedback import Box, Pieces, register
 from .infer import UNIT_MM, InferError, InferOptions, LayerRoles
 from .instances import list_instances, pick
 from .levels import read_levels
@@ -41,6 +42,7 @@ from .models import (
     SLAB_TOP_OFFSET_MAX_MM,
     Column,
     CurtainWall,
+    DrawingLevel,
     DrawingSection,
     EdgeBand,
     Furniture,
@@ -86,7 +88,7 @@ Furniture blocks become real models from the component library where it maps the
 SITIO_<NAME> blocks (ARBOL, PALMERA, PINO, ARBUSTO, MACETA, AUTO, SUV, PICKUP, REPOSERA,
 PARRILLA, MESA_JARDIN, PERSONA, FAROLA) and polylines on SITIO-PAVIMENTO, SITIO-DECK,
 SITIO-PILETA (closed) and SITIO-CERCO; then add_terrain lays the lawn around it all.
-For a drawing set (plans, elevations, sections, axonometrics) of a building made this way use export_drawings.
+For a drawing set (plans, elevations, sections, axonometrics) use export_drawings.
 Edit afterwards with move_opening, set_wall_height, add_wall, add_opening, add_slab, set_slab,
 add_roof, set_material; they read the plan back from the model, never from the DXF, and take storey
 when the model has several.
@@ -107,6 +109,10 @@ execute_ruby is the free way to model: write the Ruby yourself, any shape, on an
 and answers with the value, what was printed and `changes` (what was created, replaced, modified or deleted, with
 boxes in mm, plus warnings: open solids, loose geometry, duplicates). The warnings inform, they never block. An error
 gives the file, the line and the excerpt, and reverts the model. It is off unless the user enables it in SketchUp.
+
+Then check your work, on any model: look (several cameras, cuts and isolated pieces in one sheet), measure (mm),
+inspect (what is there and what looks wrong), compare (the model's plan cut against a DXF or a plan, differences with
+place and size), export_drawings (a drawing set), export_model (glb for Blender). They inform; you decide.
 """
 
 READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
@@ -136,6 +142,7 @@ Mm = float
 DeadlineMs = Annotated[
     int, Field(ge=1_000, le=600_000, description="ms the job may run in SketchUp before it aborts and reverts")
 ]
+EXPORT_DEADLINE_MS = 300_000
 STOREY_PATTERN = r"^[A-Za-z0-9_-]{1,16}$"
 STYLE_HELP = (
     "shaded = materials and edges; hidden_line = visible edges only on white faces, the input for line or canny "
@@ -1473,8 +1480,14 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
             Field(description="render: textured; line: black hidden-line drawing on white; default both"),
         ] = None,
         px_per_m: Annotated[
-            float, Field(ge=20, le=400, description="pixels per metre, shared by every plan, elevation and section")
-        ] = 110.0,
+            float | None,
+            Field(
+                ge=20,
+                le=400,
+                description="pixels per metre, shared by every plan, elevation and section; default 110, less when "
+                "the model is too large for it",
+            ),
+        ] = None,
         cut_height: Annotated[
             float, Field(gt=0, le=10_000, description="mm above each floor where plans are cut")
         ] = 1200.0,
@@ -1484,35 +1497,67 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
                 description="section cuts; default A-A across x and B-B across y through the middle of the buildings"
             ),
         ] = None,
+        levels: Annotated[
+            list[DrawingLevel] | None,
+            Field(
+                description="the floors to cut plans at; default the storeys Plomada built, else the large floors "
+                "found in the model (the answer says which)"
+            ),
+        ] = None,
+        fit: Annotated[
+            Pieces | Box | None, Field(description="what fills the frame: pieces or a box in mm; default the building")
+        ] = None,
+        hide: Annotated[Pieces | None, Field(description="pieces or tag:Name left out of the drawings")] = None,
     ) -> dict[str, Any]:
-        """Writes the 2D drawings of the model as PNG images, every orthographic one at the same scale:
-        a plan cut per storey plus one of the whole plot (planta_N00, planta_lote), the four elevations with
-        trees and cars hidden (elevacion_sur...), the sections (corte_AA...) and two axonometrics, one cut
-        below the roof. Each comes as <name>_render.png and <name>_linea.png. Camera, render settings, hidden
-        entities and section planes are restored afterwards; nothing in the model changes."""
-        params: dict[str, Any] = {"dir": dir, "px_per_m": px_per_m, "cut_height": cut_height}
+        """Writes the 2D drawings of any model as PNG images, every orthographic one at the same scale: a plan cut
+        per level (planta_N00), the whole plot or the roofs (planta_lote, planta_techos), the four elevations with
+        trees and cars hidden (elevacion_sur...), the sections (corte_AA...) and axonometrics, whole and cut. Each
+        comes as <name>_render.png and <name>_linea.png in dir; the axonometrics are fitted, not at that scale.
+        Nothing in the model changes."""
+        params: dict[str, Any] = {"dir": dir, "cut_height": cut_height}
+        if px_per_m is not None:
+            params["px_per_m"] = px_per_m
         if views is not None:
             params["views"] = views
         if styles is not None:
             params["styles"] = styles
         if sections is not None:
             params["sections"] = [s.model_dump() for s in sections]
-        return await b.mutate("export_drawings", "export_drawings", params, ctx)
+        if levels is not None:
+            params["levels"] = [lv.model_dump(exclude_none=True) for lv in levels]
+        if fit is not None:
+            params["fit"] = fit
+        if hide is not None:
+            params["hide"] = hide
+        out = await b.mutate("export_drawings", "export_drawings", params, ctx)
+        # the folder is in dir: the names are enough
+        out["images"] = [Path(i["path"]).name for i in out.get("images", [])]
+        return {k: v for k, v in out.items() if k not in ("job_id", "steps", "max_step_ms")}
 
     @mcp.tool(annotations=_mut(destructive=True, idempotent=True))
     @exact_errors
     async def export_model(
         path: Annotated[str, Field(min_length=1, description="output file; the extension follows format")],
         format: Annotated[
-            Literal["skp", "fbx", "obj"],
-            Field(description="obj for Blender; skp needs a model saved at least once"),
+            Literal["skp", "fbx", "obj", "glb"],
+            Field(
+                description="glb or obj for Blender; skp is a copy of the file and needs a model saved at least once"
+            ),
         ],
         ctx: Context,
+        only: Annotated[Pieces | None, Field(description="export only these pieces (names, tag:Name, id:123)")] = None,
+        hide: Annotated[Pieces | None, Field(description="leave these pieces out")] = None,
+        deadline_ms: DeadlineMs = EXPORT_DEADLINE_MS,
     ) -> dict[str, Any]:
-        """Exports the model; a false return from SketchUp's exporter is reported as an error naming the format.
-        For Blender use obj (one-sided, triangulated, materials by name): SketchUp writes FBX as ASCII, which
-        Blender's FBX importer refuses."""
-        return await b.mutate("export_model", "export_model", {"path": path, "format": format}, ctx)
+        """Exports the model and checks the file: that it was written now and, for glb, that it is whole and what it
+        holds (meshes, nodes, materials, triangles). left_out names what the exporter skipped: pieces on tags that
+        are off, and hidden ones. glb keeps groups, names and materials, in metres; obj is one-sided and triangulated
+        (SketchUp writes FBX as ASCII, which Blender refuses). SketchUp does not answer while it exports, and a large
+        model can take minutes: if the call times out, the file may still be complete; look at it before repeating."""
+        params: dict[str, Any] = {"path": path, "format": format}
+        params.update({k: v for k, v in {"only": only, "hide": hide}.items() if v is not None})
+        out = await b.mutate("export_model", "export_model", params, ctx, deadline_ms)
+        return {k: v for k, v in out.items() if k not in ("job_id", "steps", "max_step_ms", "elapsed_ms")}
 
     @mcp.tool(annotations=_mut(destructive=False, idempotent=True))
     @exact_errors
@@ -1645,6 +1690,7 @@ def create_server(bridge: Bridge | None = None) -> MCPServer:
                 out["capture"] = f"no image: {exc}"
         return CallToolResult(content=[TextContent(type="text", text=compact(out)), *content])
 
+    register(mcp, b, exact_errors)
     return mcp
 
 

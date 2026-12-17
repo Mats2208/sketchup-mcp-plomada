@@ -574,6 +574,15 @@ class DrawingSection(BaseModel):
     look: Literal["north", "south", "east", "west"]
 
 
+class DrawingLevel(BaseModel):
+    """A floor for export_drawings."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: Annotated[str, Field(min_length=1, max_length=20, pattern=r"^[A-Za-z0-9_]+$", description="e.g. N00")]
+    elevation: Annotated[float, Field(allow_inf_nan=False, description="mm of its floor")]
+    height: Annotated[float | None, Field(gt=0, description="mm to the next floor; default worked out")] = None
+
+
 class Storey(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

@@ -88,6 +88,28 @@ module Plomada
       [MAGIC, 2, 12 + chunks.bytesize].pack('V3') + chunks
     end
 
+    # What a .glb on disk holds, read from its header and JSON alone: {'meshes', 'nodes', 'materials', 'images',
+    # 'triangles'}. An error when the file is cut short or is no GLB.
+    def summary(path)
+      size = File.size(path)
+      json = File.open(path, 'rb') do |f|
+        magic, version, length = f.read(12).to_s.unpack('V3')
+        raise InvalidParams, "#{path} is not a GLB 2.0 file" unless magic == MAGIC && version == 2
+        raise InvalidParams, "#{path} is cut short: it says #{length} bytes and has #{size}" unless length == size
+
+        bytes, type = f.read(8).to_s.unpack('V2')
+        raise InvalidParams, "#{path} has no JSON chunk first" unless type == JSON_CHUNK
+
+        JSON.parse(f.read(bytes).force_encoding('UTF-8'))
+      end
+      accessors = json['accessors'] || []
+      triangles = (json['meshes'] || []).sum do |m|
+        m['primitives'].sum { |p| (p['mode'] || 4) == 4 ? (accessors[p['indices'] || p['attributes']['POSITION']] || {})['count'].to_i / 3 : 0 }
+      end
+      { 'meshes' => (json['meshes'] || []).size, 'nodes' => (json['nodes'] || []).size, 'materials' => (json['materials'] || []).size,
+        'images' => (json['images'] || []).size, 'triangles' => triangles }
+    end
+
     # [json, bin] of a .glb, for tests and checks.
     def unpack(bytes)
       magic, version, length = bytes.unpack('V3')

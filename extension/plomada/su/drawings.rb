@@ -2,24 +2,28 @@
 
 require 'fileutils'
 require_relative 'kit'
-require_relative 'builders'
 require_relative 'storeys'
+require_relative 'stage'
 require_relative '../jobs'
 require_relative '../geometry'
 
 module Plomada
   module SU
-    # The 2D drawings of the model as images: a plan cut per storey and one of
-    # the whole plot, four elevations, sections and two axonometrics, each in a
+    # The 2D drawings of any model as images: a plan cut per level and one of
+    # the whole plot, four elevations, sections and axonometrics, each in a
     # textured ("render") and a black line ("linea") style, every orthographic
-    # view at the same px per metre. One image per job step; the camera, the
-    # render settings, what was hidden and the section planes are put back by
-    # the last step (or on abort).
+    # view at the same px per metre. The levels are the ones given, else the
+    # storeys Plomada built, else the floors found in the geometry. One image
+    # per job step, each on a Stage: the model stays as it was.
     module Drawings
       KINDS = %w[plans elevations sections axonometrics].freeze
-      FIT_BUILDING_MARGIN = 1.1 # air around a building framed alone
       STYLES = %w[render line].freeze
-      SKIP = %w[terrain room site].freeze
+      SITE = %w[terrain room site].freeze
+      PX_PER_M = 110.0
+      MIN_PX_PER_M = 10.0
+      FLOOR_SHARE = 0.15   # of the largest floor, to count as one
+      FLOOR_APART = 2000.0 # mm between two floors
+      STANDS_MM = 1000.0
 
       module_function
 
@@ -28,59 +32,42 @@ module Plomada
         dir = Plan.text(params['dir'], 'dir').tr('\\', '/')
         kinds = list(params['views'], 'views', KINDS)
         styles = list(params['styles'], 'styles', STYLES)
-        px_per_m = params['px_per_m'].nil? ? 110.0 : Plan.positive(params['px_per_m'], 'px_per_m', 400.0)
         cut = params['cut_height'].nil? ? 1200.0 : Plan.positive(params['cut_height'], 'cut_height', 10_000.0)
-        storeys = Storeys.list(model)
-        raise InvalidParams, 'no Plomada walls in this model; build a house before export_drawings' if storeys.empty?
-
-        building = box_of(model) { |e| !SKIP.include?(SU.kind(e)) }
-        plot = box_of(model) { |e| !%w[terrain room].include?(SU.kind(e)) }
-        lowest = storeys.first
-        settings = PlanReader.storey_settings(model, lowest['name'])
-        ground = lowest['elevation'] - (settings['slab'] == false ? 0.0 : settings.fetch('slab_thickness', CONFIG[:slab_thickness_mm]).to_f)
-        terrain = model.entities.grep(Sketchup::Group).find { |g| g.valid? && SU.kind(g) == 'terrain' }
-        ground_cut = (terrain ? SU.to_mm(terrain.bounds.min)[2] : ground) - 10.0
-        flat = ->(b) { [b[0][0, 2], b[1][0, 2]] }
+        out = { 'dir' => dir }
+        set = subjects(model, params, out)
+        levels = levels(model, params['levels'], set, out)
+        building = set[:building]
+        plot = set[:plot]
+        top = building[5]
+        px_per_m = out['px_per_m'] = scale(params['px_per_m'], plot)
+        ground, ground_cut = ground(model, set, levels)
+        flat = ->(b) { [b[0, 2], b[3, 2]] }
 
         views = []
         if kinds.include?('plans')
-          storeys.each do |s|
-            views << Geometry.plan_drawing("planta_#{s['name']}", flat.(building), s['elevation'] + cut, px_per_m)
-          end
-          views << Geometry.plan_drawing('planta_lote', flat.(plot), lowest['elevation'] + cut, px_per_m)
+          levels.each { |s| views << Geometry.plan_drawing("planta_#{s['name']}", flat.(building), s['elevation'] + cut, px_per_m) }
+          views << Geometry.plan_drawing('planta_lote', flat.(plot), levels.first['elevation'] + cut, px_per_m) if set[:plomada]
+          views << Geometry.plan_drawing('planta_techos', flat.(plot), plot[5], px_per_m).merge(section: nil) unless set[:plomada]
         end
         if kinds.include?('elevations')
-          Geometry.elevation_drawings(flat.(building), ground, building[1][2], ground_cut, px_per_m)
-                  .each { |v| views << v.merge(hide_site: true) }
+          Geometry.elevation_drawings(flat.(building), ground, top, ground_cut, px_per_m)
+                  .each { |v| views << v.merge(hide: set[:site] + set[:around]) }
         end
         if kinds.include?('sections')
-          specs = params['sections'].nil? || params['sections'].empty? ? Geometry.default_sections(flat.(building)) : params['sections']
-          raise InvalidParams, 'sections must be a list of {name, axis, at, look}' unless specs.is_a?(Array)
-
-          specs.each_with_index do |sp, i|
-            raise InvalidParams, "sections[#{i}] must be an object {name, axis, at, look}" unless sp.is_a?(Hash)
-
-            name = Plan.text(sp['name'], "sections[#{i}].name")
-            axis = Plan.choice(sp['axis'], "sections[#{i}].axis", %w[x y])
-            at = Plan.number(sp['at'], "sections[#{i}].at")
-            look = Plan.choice(sp['look'], "sections[#{i}].look", Geometry::LOOKS.keys)
-            views << Geometry.section_drawing("corte_#{Geometry.drawing_slug(name)}", axis, at, look, flat.(plot),
-                                              plot[0][2], building[1][2], px_per_m)
+          sections(params['sections'], flat.(building)).each do |sp|
+            views << Geometry.section_drawing("corte_#{Geometry.drawing_slug(sp[:name])}", sp[:axis], sp[:at], sp[:look], flat.(plot),
+                                              plot[2], top, px_per_m).merge(hide: set[:around])
           end
         end
         if kinds.include?('axonometrics')
-          top = storeys.last
-          views << Geometry.axonometric_drawing('axonometria', flat.(plot), 3000, 2000)
-          views << Geometry.axonometric_drawing('axonometria_seccionada', flat.(plot), 3000, 2000,
-                                                cut_z: top['elevation'] + top['height'] - 600.0)
-          # One per storey, cut where its plan is cut and framed on the building, not the plot: the
-          # 45-degree cutaway a set of drawings uses to show every floor's rooms and furniture.
-          storeys.each do |s|
-            views << Geometry.axonometric_drawing("axonometria_seccionada_#{s['name']}", flat.(building), 3000, 2000,
-                                                  cut_z: s['elevation'] + cut).merge(fit_building: true)
-          end
+          last = levels.last
+          views << axonometric('axonometria', plot, nil, set[:around])
+          views << axonometric('axonometria_seccionada', plot, last['elevation'] + last['height'] - 600.0, set[:around])
+          # One per level, cut where its plan is cut and framed on the building, not the plot: the 45-degree
+          # cutaway a set of drawings uses to show every floor's rooms and furniture.
+          levels.each { |s| views << axonometric("axonometria_seccionada_#{s['name']}", building, s['elevation'] + cut, set[:around]) }
         end
-        build_job(model, dir, views, styles, px_per_m)
+        build_job(model, dir, views, styles, set, out)
       end
 
       def list(value, path, allowed)
@@ -90,81 +77,150 @@ module Plomada
         value.map { |v| Plan.choice(v, path, allowed) }.uniq
       end
 
-      # [[x0, y0, z0], [x1, y1, z1]] in mm of the top-level Plomada entities the block accepts.
-      def box_of(model)
-        bb = Geom::BoundingBox.new
-        SU.plomada_entities(model).each { |e| bb.add(e.bounds) if yield(e) }
-        raise InvalidParams, 'nothing to draw: the model has no Plomada geometry' if bb.empty?
+      # What is drawn and framed. Trees and cars Plomada placed, its lawn and anything that dwarfs the rest stay
+      # out of the frame; hide and fit are the agent's word over that.
+      def subjects(model, params, out)
+        gone = params['hide'] ? Pick.find(model, params['hide'], 'hide').map(&:chain) : []
+        figures = SU.stray_figures(model)
+        tops = Pick.top(model).reject { |p| figures.include?(p.entity) || gone.include?(p.chain) }
+        boxes = tops.to_h { |p| [p, Pick.shown_box(p)] }.compact
+        raise InvalidParams, 'nothing to draw: the model shows no group or component' if boxes.empty?
 
-        [SU.to_mm(bb.min), SU.to_mm(bb.max)]
+        plomada = boxes.keys.any? { |p| SU.kind(p.entity) == 'walls' }
+        built = boxes.reject { |p, _| SITE.include?(SU.kind(p.entity)) }
+        built = boxes if built.empty?
+        keys = Geometry.shot_subject(built)
+        around = built.keys - keys
+        building = Pick.union(keys.map { |p| boxes[p] })
+        building = fit(model, params['fit']) if params['fit']
+        plot = params['fit'] ? building : Pick.union((boxes.keys - around).reject { |p| %w[terrain room].include?(SU.kind(p.entity)) }.map { |p| boxes[p] })
+        standing = around.select { |p| boxes[p][5] > building[2] + STANDS_MM }
+        out['warnings'] = ["not framed, it dwarfs the rest: #{around.map(&:name).uniq.first(5).join(', ')} (use fit to choose)"] unless around.empty?
+        site = boxes.keys.select { |p| SU.kind(p.entity) == 'site' && %w[object fence].include?(p.entity.get_attribute(DICT, 'site_kind')) }
+        { building: building, plot: plot, plomada: plomada, tops: keys, around: standing.map(&:entity), site: site.map(&:entity),
+          gone: gone.map(&:last) + figures }
       end
 
-      def build_job(model, dir, views, styles, px_per_m)
-        view = model.active_view
-        ro = model.rendering_options
-        cam = view.camera
-        saved_cam = Sketchup::Camera.new(cam.eye, cam.target, cam.up, cam.perspective?, cam.perspective? ? cam.fov : 35.0)
-        saved_cam.height = cam.height unless cam.perspective?
-        keys = %w[RenderMode Texture EdgeColorMode ForegroundColor DrawSilhouettes SilhouetteWidth SectionCutFilled
-                  SectionDefaultFillColor SectionCutWidth DisplaySectionPlanes DisplaySectionCuts DrawGround DrawHorizon
-                  BackgroundColor DisplayText]
-        saved_ro = keys.to_h { |k| [k, ro[k]] }
-        saved_shadows = model.shadow_info['DisplayShadows']
-        state = { hidden: [], plane: nil }
+      def fit(model, value)
+        if value.is_a?(Array) && value.size == 2 && value.all?(Array)
+          a, b = value.each_with_index.map { |p, i| Look.point(p, "fit[#{i}]") }
+          return (0..2).map { |i| [a[i], b[i]].min } + (0..2).map { |i| [a[i], b[i]].max }
+        end
+        Pick.union(Pick.find(model, value, 'fit').map { |p| Pick.box(p) })
+      end
+
+      # [{'name', 'elevation', 'height'}] from the lowest up.
+      def levels(model, given, set, out)
+        if given
+          raise InvalidParams, 'levels must be a list of {name, elevation, height}' unless given.is_a?(Array) && !given.empty? && given.all?(Hash)
+
+          out['levels_from'] = 'given'
+          found = given.each_with_index.map do |l, i|
+            { 'name' => Geometry.drawing_slug(Plan.text(l['name'], "levels[#{i}].name")), 'elevation' => Plan.number(l['elevation'], "levels[#{i}].elevation"),
+              'height' => l['height'].nil? ? nil : Plan.positive(l['height'], "levels[#{i}].height") }
+          end
+        else
+          found = Storeys.list(model)
+          out['levels_from'] = 'the storeys Plomada built'
+          if found.empty?
+            found = floors(set)
+            out['levels_from'] = 'guessed from the large floors in the model; give levels if they are wrong'
+          end
+        end
+        found = found.sort_by { |l| l['elevation'] }
+        found.each_with_index do |l, i|
+          l['height'] ||= found[i + 1] ? found[i + 1]['elevation'] - l['elevation'] : CONFIG[:storey_height_mm]
+        end
+        out['levels'] = found.map { |l| { 'name' => l['name'], 'elevation' => l['elevation'].round(1) } }
+        found
+      end
+
+      # The heights with much level surface, the top ones left out as roofs. A guess, and the answer says so.
+      def floors(set)
+        area = Hash.new(0.0)
+        Pick.walk(set[:tops]) do |p|
+          next false unless p.shown
+
+          p.defn.entities.grep(Sketchup::Face).each do |f|
+            n = f.normal.transform(p.tr)
+            next unless n.z.abs > 0.999
+
+            area[(SU.mm(f.vertices[0].position.transform(p.tr).z) / 50).round * 50.0] += f.area(p.tr) * 645.16
+          end
+          true
+        end
+        Geometry.floor_levels(area, set[:building][5], share: FLOOR_SHARE, apart: FLOOR_APART)
+                .each_with_index.map { |z, i| { 'name' => format('N%02d', i), 'elevation' => z } }
+      end
+
+      def scale(given, plot)
+        long = [plot[3] - plot[0], plot[4] - plot[1], plot[5] - plot[2]].max + (2 * Geometry::DRAWING_MARGIN_MM) + 1000.0
+        return Plan.positive(given, 'px_per_m', 400.0) unless given.nil?
+
+        most = Geometry::DRAWING_MAX_PX * 1000.0 / long
+        raise InvalidParams, "the model is #{(long / 1000).round} m across: too large for a drawing set; use fit or hide" if most < MIN_PX_PER_M
+
+        most < PX_PER_M ? most.floor.to_f : PX_PER_M
+      end
+
+      def ground(model, set, levels)
+        return [set[:building][2], set[:building][2] - 10.0] unless set[:plomada]
+
+        lowest = Storeys.list(model).first || levels.first
+        settings = PlanReader.storey_settings(model, lowest['name'])
+        ground = lowest['elevation'] - (settings['slab'] == false ? 0.0 : settings.fetch('slab_thickness', CONFIG[:slab_thickness_mm]).to_f)
+        terrain = model.entities.grep(Sketchup::Group).find { |g| g.valid? && SU.kind(g) == 'terrain' }
+        [ground, (terrain ? SU.to_mm(terrain.bounds.min)[2] : ground) - 10.0]
+      end
+
+      def sections(value, box)
+        specs = value.nil? || value.empty? ? Geometry.default_sections(box) : value
+        raise InvalidParams, 'sections must be a list of {name, axis, at, look}' unless specs.is_a?(Array)
+
+        specs.each_with_index.map do |sp, i|
+          raise InvalidParams, "sections[#{i}] must be an object {name, axis, at, look}" unless sp.is_a?(Hash)
+
+          { name: Plan.text(sp['name'], "sections[#{i}].name"), axis: Plan.choice(sp['axis'], "sections[#{i}].axis", %w[x y]),
+            at: Plan.number(sp['at'], "sections[#{i}].at"), look: Plan.choice(sp['look'], "sections[#{i}].look", Geometry::LOOKS.keys) }
+        end
+      end
+
+      def axonometric(name, box, cut_z, around)
+        v = Geometry.axonometric_drawing(name, [box[0, 2], box[3, 2]], 3000, 2000, cut_z: cut_z)
+        dir = Geometry.unit3(Geometry.sub3(v[:eye], v[:target]))
+        seen = cut_z ? box[0, 5] + [[cut_z, box[2] + 1].max] : box
+        v.merge(Geometry.shot_axonometric(dir, seen, 1.5)).merge(hide: around)
+      end
+
+      def build_job(model, dir, views, styles, set, out)
         files = []
-        restore = lambda {
-          unhide(state)
-          drop_plane(model, state)
-          saved_ro.each { |k, v| ro[k] = v unless v.nil? || ro[k] == v }
-          model.shadow_info['DisplayShadows'] = saved_shadows
-          view.camera = saved_cam
-        }
+        hidden = set[:gone] + labels(model)
         units = [['prepare', -> { FileUtils.mkdir_p(dir) }]]
         views.each do |v|
           styles.each do |style|
             units << ["#{v[:name]} #{style}", lambda {
-              unhide(state)
-              hide(state, strangers(model) + labels(model) + (v[:hide_site] ? site_objects(model) : []))
-              drop_plane(model, state)
-              if v[:section]
-                state[:plane] = model.entities.add_section_plane([SU.pt(v[:section][:point]), Geom::Vector3d.new(*v[:section][:normal])])
-                model.entities.active_section_plane = state[:plane]
-              end
-              look(model, style, v[:name].start_with?('axonometria'))
-              c = Sketchup::Camera.new(SU.pt(v[:eye]), SU.pt(v[:target]), Geom::Vector3d.new(*v[:up]))
-              c.perspective = false
-              c.height = v[:height_mm].mm if v[:height_mm]
-              view.camera = c
-              if v[:fit_building]
-                # Framed on the building alone, then the site comes back around it, cropped by the frame.
-                around = top_level(model).select { |e| e.visible? && %w[site terrain].include?(SU.kind(e)) }
-                around.each { |e| e.visible = false }
-                view.zoom_extents
-                around.each { |e| e.visible = true }
-                view.camera.height = view.camera.height * FIT_BUILDING_MARGIN
-              elsif v[:fit]
-                view.zoom_extents
-              end
               path = File.join(dir, "#{v[:name]}_#{style == 'render' ? 'render' : 'linea'}.png")
-              write(view, path, v[:width_px], v[:height_px])
+              Stage.use(model) do
+                (hidden + (v[:hide] || [])).each { |e| e.hidden = true if e.valid? && !e.hidden? }
+                Stage.cut(model, v[:section][:point], v[:section][:normal]) if v[:section]
+                look(model, style, v[:name].start_with?('axonometria'))
+                c = Sketchup::Camera.new(SU.pt(v[:eye]), SU.pt(v[:target]), Geom::Vector3d.new(*v[:up]), false)
+                c.height = v[:height_mm].mm
+                model.active_view.camera = c
+                Stage.write(model.active_view, path, v[:width_px], v[:height_px], line_scale: 2.0)
+              end
               files << { 'name' => v[:name], 'style' => style, 'path' => path, 'width' => v[:width_px], 'height' => v[:height_px],
-                         'px_per_m' => v[:fit] ? nil : px_per_m }
+                         'px_per_m' => v[:fit] ? nil : out['px_per_m'] }
             }]
           end
         end
-        units << ['restore view', restore]
-        job = UnitJob.new('Plomada: export drawings', units, operation: false) do
-          { 'dir' => dir, 'px_per_m' => px_per_m, 'images' => files }
-        end
-        job.define_singleton_method(:on_abort) { |_e| restore.call }
-        job
+        UnitJob.new('Plomada: export drawings', units, operation: false) { out.merge('images' => files) }
       end
 
       # render: textured, soft default shading, shadows on the axonometrics only;
       # line: hidden-line drawing, black edges on white. Section cuts filled dark.
       def look(model, style, shadows)
-        ro = model.rendering_options
-        set = ->(k, v) { option(ro, k, v) }
+        set = ->(k, v) { Stage.option(model, k, v) }
         set.('BackgroundColor', Sketchup::Color.new(255, 255, 255))
         set.('DrawGround', false)
         set.('DrawHorizon', false)
@@ -188,54 +244,7 @@ module Plomada
         end
       end
 
-      # A rendering option this SketchUp does not take is skipped, not fatal.
-      def option(ro, key, value)
-        ro[key] = value
-      rescue ArgumentError, TypeError
-        nil
-      end
-
-      def write(view, path, width, height)
-        opts = { filename: path, width: width, height: height, antialias: true, transparent: false }
-        ok = begin
-          view.write_image(opts.merge(line_scale: 2.0))
-        rescue ArgumentError
-          view.write_image(opts)
-        end
-        raise Error.new(Codes::SKETCHUP, "view.write_image returned false for #{path}") unless ok
-      end
-
-      def hide(state, ents)
-        ents.each do |e|
-          next if !e.valid? || e.hidden?
-
-          e.hidden = true
-          state[:hidden] << e
-        end
-      end
-
-      def unhide(state)
-        state[:hidden].each { |e| e.hidden = false if e.valid? }
-        state[:hidden].clear
-      end
-
-      def drop_plane(model, state)
-        model.entities.active_section_plane = nil if model.entities.respond_to?(:active_section_plane=)
-        state[:plane].erase! if state[:plane]&.valid?
-        state[:plane] = nil
-      end
-
-      def top_level(model) = model.entities.select { |e| e.is_a?(Sketchup::ComponentInstance) || e.is_a?(Sketchup::Group) }
-
-      # Trees, cars, garden furniture and fences: in front of an elevation they hide the building.
-      def site_objects(model)
-        top_level(model).select { |e| SU.kind(e) == 'site' && %w[object fence].include?(e.get_attribute(DICT, 'site_kind')) }
-      end
-
-      # Anything Plomada did not build, such as the template's scale figure at the origin.
-      def strangers(model) = top_level(model).select { |e| SU.kind(e).nil? }
-
-      def labels(model) = model.entities.to_a.select { |e| e.layer.name == 'Ambientes' }
+      def labels(model) = model.entities.to_a.select { |e| e.respond_to?(:layer) && e.layer.name == 'Ambientes' }
     end
   end
 end
