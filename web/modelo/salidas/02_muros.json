@@ -1,0 +1,12 @@
+{
+ "result": {"type": "Group", "id": 138156, "name": "N01 Losa"},
+ "changes": {
+  "summary": "2 created",
+  "created": [
+   {"name": "N00 Muros", "tag": "Layer0", "box_mm": [[0, 0, 0], [10000, 8000, 3000]], "faces": 166, "solid": true, "id": 136538},
+   {"name": "N01 Losa", "tag": "Layer0", "box_mm": [[0, 0, 3000], [10000, 8000, 3200]], "faces": 20, "solid": true, "id": 138156}],
+  "box_mm": [[0, 0, 0], [10000, 8000, 3200]],
+  "checked_ms": 1.3},
+ "undo": {"label": "Plomada: 02_muros", "steps": 1},
+ "ran_ms": 62.0
+}

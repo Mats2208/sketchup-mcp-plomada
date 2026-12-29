@@ -5,15 +5,18 @@
 **An agent reads a drawing or a brief, reasons about the building, models it in SketchUp with its own Ruby, and Plomada tells it what really happened.**
 
 [![Version](https://img.shields.io/badge/version-0.8.0-blue?style=flat-square)](CHANGELOG.md)
-[![CI](https://img.shields.io/github/actions/workflow/status/Mats2208/plomada-sketchup-mcp/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/Mats2208/plomada-sketchup-mcp/actions/workflows/ci.yml)
+[![Website](https://img.shields.io/badge/website-plomada-B8502A?style=flat-square)](https://mats2208.github.io/sketchup-mcp-plomada/)
+[![CI](https://img.shields.io/github/actions/workflow/status/Mats2208/sketchup-mcp-plomada/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/Mats2208/sketchup-mcp-plomada/actions/workflows/ci.yml)
 [![SketchUp](https://img.shields.io/badge/SketchUp-2025%20%7C%202026-005F9E?style=flat-square)](https://www.sketchup.com)
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-555?style=flat-square)](#install)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org)
 [![Protocol](https://img.shields.io/badge/protocol-MCP-00B4D8?style=flat-square)](https://modelcontextprotocol.io)
 [![Skill](https://img.shields.io/badge/agent%20skill-included-8A2BE2?style=flat-square)](skill/SKILL.md)
-[![License](https://img.shields.io/github/license/Mats2208/plomada-sketchup-mcp?style=flat-square&color=green)](LICENSE)
+[![License](https://img.shields.io/github/license/Mats2208/sketchup-mcp-plomada?style=flat-square&color=green)](LICENSE)
 
 <sub>[What it is](#what-it-is) · [How you work](#how-you-work-with-it) · [The 16 tools](#the-16-tools-in-the-list) · [execute_ruby](#execute_ruby) · [Kit](#plomadakit) · [Feedback](#look-measure-inspect-compare) · [CAD](#reading-a-cad-drawing) · [Toolbox](#the-toolbox) · [Install](#install) · [Limits](#known-limits) · [Development](#development)</sub>
+
+<a href="https://mats2208.github.io/sketchup-mcp-plomada/"><img src="web/public/og.jpg" alt="The Plomada website: a two-storey house built in SketchUp by its Ruby scripts" width="100%"></a>
 
 </div>
 
@@ -318,7 +321,7 @@ and [tool catalogue](skill/reference/tools.md) cover them in full.
 
 ## Install
 
-Plomada runs on **Windows and macOS**. You need SketchUp Pro and [uv](https://docs.astral.sh/uv/) 0.11.25, and the
+Plomada runs on **Windows and macOS**. You need SketchUp Pro and [uv](https://docs.astral.sh/uv/) 0.11.25 or newer, and the
 [`claude`](https://docs.claude.com/en/docs/claude-code) CLI if you want the install script to register the server for
 Claude Code. 0.8 was developed and run against SketchUp 2025 Pro on Windows (`scripts/live_*.py`). On macOS the install
 steps, `build_plan`, `add_terrain`, `capture_view`, `auto_scenes` and `export_scene_images` were checked live in 0.7, on
@@ -328,8 +331,8 @@ detection but was not run here.
 ### Windows
 
 ```powershell
-git clone https://github.com/Mats2208/plomada-sketchup-mcp
-cd plomada-sketchup-mcp
+git clone https://github.com/Mats2208/sketchup-mcp-plomada
+cd sketchup-mcp-plomada
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
@@ -340,17 +343,17 @@ third-party SketchUp MCP plugin (`sketchup_mcp_server.rb`) out of the Plugins fo
 and call `status`.
 
 To install by hand instead, build the extension with `uv run python scripts/build_rbz.py` (`dist/plomada-<version>.rbz`) or
-take the `.rbz` of a [release](https://github.com/Mats2208/plomada-sketchup-mcp/releases), add it through **Extensions >
+take the `.rbz` of a [release](https://github.com/Mats2208/sketchup-mcp-plomada/releases), add it through **Extensions >
 Extension Manager > Install Extension**, then register `.venv\Scripts\plomada-mcp.exe` as a stdio server.
 
 ### macOS
 
 ```sh
-git clone https://github.com/Mats2208/plomada-sketchup-mcp
-cd plomada-sketchup-mcp
+git clone https://github.com/Mats2208/sketchup-mcp-plomada
+cd sketchup-mcp-plomada
 P="$HOME/Library/Application Support/SketchUp 2026/SketchUp/Plugins"
 cp extension/plomada.rb "$P/" && rm -rf "$P/plomada" && cp -R extension/plomada "$P/"
-uvx --from uv==0.11.25 uv sync
+uv sync
 claude mcp add -s user sketchup -- "$PWD/.venv/bin/plomada-mcp"
 ```
 

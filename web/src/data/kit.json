@@ -1,0 +1,114 @@
+[
+ {
+  "id": "walls",
+  "grupo": "Estructura",
+  "firma": "walls(lista, z: 0, height: 2800, thickness: 200)",
+  "que": "Muros a partir de sus ejes, como un solo sólido cerrado. Las esquinas van a inglete y cada hueco sale con sus jambas.",
+  "codigo": "K.walls([{ path: [[0, 0], [4200, 0], [4200, 3000]],\n  openings: [{ at: 700, width: 1100, height: 2200, arch: 550 },\n             { at: 2400, width: 1100, height: 1200, sill: 900 },\n             { at: 5300, width: 900, height: 2100 }] }],\n  height: 2800, name: 'Muros', material: '#EFEAE0')"
+ },
+ {
+  "id": "slab",
+  "grupo": "Estructura",
+  "firma": "slab(contorno, thickness:, top: 0, holes: [])",
+  "que": "Una placa de cualquier contorno, con arcos y agujeros. También sirve de deck, zócalo o columna.",
+  "codigo": "K.slab([[0, 0], [4000, 0, 0.4142], [5500, 1500],\n        [5500, 4000], [0, 4000]],\n  thickness: 350, holes: [K.circle([1700, 2200], 1700)],\n  name: 'Losa', material: '#CFC9BE')"
+ },
+ {
+  "id": "stairs",
+  "grupo": "Estructura",
+  "firma": "stairs(inicio, rise:, width: 1000, kind: 'straight')",
+  "que": "Escalera recta, en L o en U. El último escalón llega justo al piso de arriba.",
+  "codigo": "K.stairs([0, 0], rise: 2950, width: 1100, direction: 180,\n  kind: 'u', turn: 'right',\n  name: 'Escalera', material: '#EFEAE0')"
+ },
+ {
+  "id": "joinery",
+  "grupo": "Aberturas",
+  "firma": "joinery(muros, leaf: 'hinged', open: 0)",
+  "que": "Puertas y ventanas en todos los huecos de un muro: de abrir o corredizas, y abiertas al ángulo que pidas.",
+  "codigo": "muro = K.walls([{ path: [[0, 0], [4600, 0]], openings: [\n  { at: 400, width: 900, height: 2100, open: 65, swing: 'out' },\n  { at: 1900, width: 2100, height: 2100,\n    leaf: 'sliding', open: 45 }] }],\n  height: 2600, name: 'Muro', material: '#EFEAE0')\nK.joinery(muro, name: 'Hojas')"
+ },
+ {
+  "id": "openings",
+  "grupo": "Aberturas",
+  "firma": "openings(muros)",
+  "que": "Dónde quedó cada hueco y cuánto mide, para que dibujes tu propia carpintería ahí.",
+  "codigo": "muro = K.walls([{ path: [[0, 0], [3400, 0]], openings: [\n  { at: 800, width: 1800, height: 1400, sill: 800 }] }],\n  height: 2700, name: 'Muro', material: '#EFEAE0')\nK.group('Celosía', material: '#B98E5C') do |g|\n  K.openings(muro).each do |o|\n    12.times do |i|\n      x = i * 155\n      K.box([x, -140, 0], [x + 60, 0, o[:height]], into: g)\n       .transform!(o[:tr])\n    end\n  end\nend"
+ },
+ {
+  "id": "curtain_wall",
+  "grupo": "Aberturas",
+  "firma": "curtain_wall(camino, height:, spacing: 1200, transoms: [])",
+  "que": "Montantes, travesaños y vidrio a lo largo de un camino, sea recto o curvo.",
+  "codigo": "K.curtain_wall([[0, 0], [2600, 0, 0.4142], [4600, 2000],\n                [4600, 3200]],\n  height: 3000, spacing: 900, transoms: [900, 2300],\n  name: 'Vidrio')"
+ },
+ {
+  "id": "roof",
+  "grupo": "Envolvente",
+  "firma": "roof(contorno, kind: 'hip', pitch: 25, overhang: 400)",
+  "que": "Techo a cuatro aguas sobre cualquier contorno, a dos aguas sobre un rectángulo, o plano.",
+  "codigo": "K.roof([[0, 0], [9000, 0], [9000, 4000], [5000, 4000],\n        [5000, 8000], [0, 8000]],\n  base: 0, pitch: 28, name: 'Techo', material: '#B8502A')"
+ },
+ {
+  "id": "sweep",
+  "grupo": "Envolvente",
+  "firma": "sweep(camino, perfil, z: 0, closed: false)",
+  "que": "Un perfil que recorre un camino, con las esquinas a inglete: cornisa, zócalo, cordón o canaleta.",
+  "codigo": "K.sweep([[0, 0], [2200, 0], [2200, 1600]],\n  [[0, 0], [60, 0], [60, 120], [130, 160],\n   [240, 330], [240, 420], [300, 420], [300, 560], [0, 560]],\n  name: 'Cornisa', material: '#EFEAE0')"
+ },
+ {
+  "id": "railing",
+  "grupo": "Envolvente",
+  "firma": "railing(camino, height: 1100, style: 'bars')",
+  "que": "Baranda de barrotes, de vidrio o ciega. Si le pasás una escalera, la sigue escalón por escalón.",
+  "codigo": "esc = K.stairs([0, 0], rise: 2100, width: 1200,\n  name: 'Tramo', material: '#EFEAE0')\nK.railing(esc, side: 'left', name: 'Baranda izquierda')\nK.railing(esc, side: 'right', name: 'Baranda derecha')"
+ },
+ {
+  "id": "circle",
+  "grupo": "Base",
+  "firma": "circle([x, y], diámetro)",
+  "que": "Un círculo como camino cerrado. Con slab es una columna; dentro de holes, un agujero redondo.",
+  "codigo": "K.slab([[-450, -450], [450, -450], [450, 450], [-450, 450]],\n  thickness: 250, top: 0, name: 'Plinto', material: '#CFC9BE')\nK.slab(K.circle([0, 0], 560), thickness: 2600, top: 2600,\n  name: 'Columna', material: '#EFEAE0')\nK.slab(K.circle([0, 0], 800), thickness: 160, top: 2760,\n  name: 'Capitel', material: '#CFC9BE')"
+ },
+ {
+  "id": "box",
+  "grupo": "Base",
+  "firma": "box([x0, y0, z0], [x1, y1, z1])",
+  "que": "Un bloque entre dos esquinas opuestas.",
+  "codigo": "5.times do |i|\n  K.box([i * 300, 0, i * 175], [1500, 1400, (i + 1) * 175],\n    name: \"Escalón #{i + 1}\", material: '#CFC9BE')\nend"
+ },
+ {
+  "id": "group",
+  "grupo": "Base",
+  "firma": "group(nombre, tag: nil, material: nil) { |g| … }",
+  "que": "Un grupo vacío con nombre. Si ya existía lo reemplaza, y por eso podés correr el script las veces que quieras.",
+  "codigo": "K.group('Banco', material: '#B98E5C') do |g|\n  [150, 1550].each do |x|\n    K.box([x, 40, 0], [x + 90, 440, 420], into: g)\n  end\n  7.times do |i|\n    y = i * 70\n    K.box([0, y, 420], [1800, y + 52, 460], into: g)\n  end\nend"
+ },
+ {
+  "id": "material",
+  "grupo": "Base",
+  "firma": "material(nombre, '#RRGGBB', alpha: nil)",
+  "que": "Busca o crea un material. Donde el Kit pide uno, también acepta directamente el color.",
+  "codigo": "K.material('Revoque a la cal', '#EFEAE0')"
+ },
+ {
+  "id": "points",
+  "grupo": "Base",
+  "firma": "points(camino, closed: false)",
+  "que": "Un camino con sus arcos divididos en puntos, a 5 mm de la curva real como máximo.",
+  "codigo": "K.points([[0, 0, 0.4142], [3000, 3000]]).size"
+ },
+ {
+  "id": "info",
+  "grupo": "Base",
+  "firma": "info(grupo)",
+  "que": "Lo que el Kit recuerda de una pieza: los huecos de un muro, la huella de una escalera o la altura de un techo.",
+  "codigo": "esc = K.stairs([0, 0], rise: 2800, name: 'Escalera')\nK.info(esc)['riser']   # 175.0"
+ },
+ {
+  "id": "help",
+  "grupo": "Base",
+  "firma": "help(*nombres)",
+  "que": "La lista de funciones, o una explicada con un ejemplo que corre.",
+  "codigo": "K.help(:walls, :roof)"
+ }
+]

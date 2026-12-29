@@ -95,4 +95,4 @@ allows through `execute_ruby` is another matter).
 ## Reporting a vulnerability
 
 Open a private security advisory on the repository:
-<https://github.com/Mats2208/plomada-sketchup-mcp/security/advisories/new>.
+<https://github.com/Mats2208/sketchup-mcp-plomada/security/advisories/new>.

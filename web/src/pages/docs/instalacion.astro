@@ -1,0 +1,69 @@
+---
+import Base from '../../layouts/Base.astro';
+import Codigo from '../../components/Codigo.astro';
+const win = `git clone https://github.com/Mats2208/sketchup-mcp-plomada
+cd sketchup-mcp-plomada
+powershell -ExecutionPolicy Bypass -File scripts\\install.ps1`;
+const mac = `git clone https://github.com/Mats2208/sketchup-mcp-plomada
+cd sketchup-mcp-plomada
+P="$HOME/Library/Application Support/SketchUp 2026/SketchUp/Plugins"
+cp extension/plomada.rb "$P/" && rm -rf "$P/plomada" && cp -R extension/plomada "$P/"
+uv sync
+claude mcp add -s user sketchup -- "$PWD/.venv/bin/plomada-mcp"`;
+const json = `{
+  "mcpServers": {
+    "sketchup": {
+      "command": "C:\\\\ruta\\\\sketchup-mcp-plomada\\\\.venv\\\\Scripts\\\\plomada-mcp.exe"
+    }
+  }
+}`;
+const ruby = `K = Plomada::Kit
+
+muros = K.walls([{ path: [[0, 0], [4000, 0, 0.4142],
+                          [6000, 2000], [6000, 5000], [0, 5000]],
+                   closed: true, openings: [
+                     { at: 600, width: 1000, height: 2100 },
+                     { at: 2100, width: 1400, height: 1200, sill: 900 }] }],
+                name: 'Muros', material: '#EFEAE0')
+
+K.joinery(muros, name: 'Carpintería')`;
+---
+<Base titulo="Instalar Plomada en SketchUp" descripcion="Instalación en Windows y macOS, permiso para Ruby y un primer script para probar que todo anda.">
+  <section class="marco cabeza">
+    <h1>Instalar Plomada</h1>
+    <p class="lead">Necesitás SketchUp Pro 2025 o 2026, Git y <a href="https://docs.astral.sh/uv/">uv</a> 0.11.25 o más nuevo. Para leer DWG, además, el ODA File Converter o LibreDWG.</p>
+  </section>
+  <ol class="marco pasos">
+    <li>
+      <div><h2>Instalá la extensión y el servidor</h2><p class="suave">En Windows, el script copia la extensión, prepara Python y registra el MCP en Claude Desktop y Claude Code. Al terminar, reiniciá SketchUp.</p></div>
+      <div>
+        <div class="pestanas" role="tablist" aria-label="Sistema"><button role="tab" id="t-win" aria-controls="p-win" aria-selected="true">Windows</button><button role="tab" id="t-mac" aria-controls="p-mac" aria-selected="false" tabindex="-1">macOS</button></div>
+        <div role="tabpanel" id="p-win" aria-labelledby="t-win"><Codigo nombre="PowerShell" codigo={win} lenguaje="powershell" /></div>
+        <div role="tabpanel" id="p-mac" aria-labelledby="t-mac" hidden><Codigo nombre="Terminal" codigo={mac} lenguaje="bash" /><p class="suave aviso">La versión 0.8 se probó en Windows con SketchUp 2025. En macOS todavía no se verificó.</p></div>
+      </div>
+    </li>
+    <li>
+      <div><h2>Conectá tu agente</h2><p class="suave">Si usás otro cliente, como Codex o Cursor, registrá el ejecutable como servidor stdio. En cada cliente cambia dónde va, pero el comando es el mismo.</p></div>
+      <Codigo nombre="mcp.json" codigo={json} lenguaje="json" />
+    </li>
+    <li>
+      <div><h2>Habilitá Ruby</h2><p class="suave">Viene apagado. Marcá la casilla solo si confiás en el agente que vas a usar, porque el script corre con tus permisos.</p></div>
+      <p class="ruta">Extensions &gt; Plomada &gt; Settings &gt; <strong>Allow execute_ruby</strong></p>
+    </li>
+    <li>
+      <div><h2>Corré tu primer script</h2><p class="suave">Abrí un modelo vacío y pedile al agente que llame a <code>status</code>, corra esto y te muestre el resultado con <code>look</code>. Si no te gusta, es un solo Ctrl+Z.</p></div>
+      <Codigo nombre="prueba.rb" codigo={ruby} />
+    </li>
+  </ol>
+</Base>
+<script>import '../../scripts/pestanas';</script>
+<style>
+  .pasos { padding-bottom: 6rem; }
+  .pasos > li { max-width: none; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 1.25rem 4rem; padding-block: 3rem; border-top: 1px solid var(--rule-strong); }
+  .pasos > li > div:first-child { display: grid; gap: .9rem; align-content: start; }
+  .pasos h2 { font-size: clamp(1.75rem, 2.6vw, 2.25rem); }
+  .aviso { padding-top: 1rem; font-size: var(--t-s); }
+  .ruta { align-self: center; font-size: var(--t-l); }
+  .ruta strong { font-weight: 600; }
+  @media (max-width: 980px) { .pasos > li { grid-template-columns: minmax(0, 1fr); padding-block: 2.25rem; } }
+</style>

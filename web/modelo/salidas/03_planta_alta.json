@@ -1,0 +1,14 @@
+{
+ "result": {"type": "Group", "id": 139114, "name": "Descanso"},
+ "changes": {
+  "summary": "4 created",
+  "created": [
+   {"name": "N01 Muros", "tag": "Layer0", "box_mm": [[0, 3200, 3200], [6000, 8000, 5900]], "faces": 66, "solid": true, "id": 138268},
+   {"name": "Cubierta", "tag": "Layer0", "box_mm": [[-500, 2700, 5677.4], [6500, 8500, 7143.7]], "faces": 12, "solid": true, "id": 138850},
+   {"name": "Escalera", "tag": "Layer0", "box_mm": [[10100, 2000, 0], [11200, 6759.8, 3022.2]], "faces": 37, "groups_inside": 1, "id": 138898},
+   {"name": "Descanso", "tag": "Layer0", "box_mm": [[10000, 6760, 0], [11200, 8000, 3200]], "faces": 6, "solid": true, "id": 139114}],
+  "box_mm": [[-500, 2000, 0], [11200, 8500, 7143.7]],
+  "checked_ms": 1.1},
+ "undo": {"label": "Plomada: 03_planta_alta", "steps": 1},
+ "ran_ms": 22.7
+}

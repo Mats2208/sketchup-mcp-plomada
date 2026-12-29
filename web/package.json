@@ -1,0 +1,16 @@
+{
+  "name": "plomada-web",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "astro dev --host 127.0.0.1 --port 4331",
+    "build": "astro build",
+    "preview": "astro preview --host 127.0.0.1 --port 4331"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-sans": "^6.0.1",
+    "@fontsource/instrument-serif": "^6.0.0",
+    "@fontsource/jetbrains-mono": "^6.0.1",
+    "astro": "^7.5.3"
+  }
+}

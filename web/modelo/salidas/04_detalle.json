@@ -1,0 +1,19 @@
+{
+ "result": {"type": "Group", "id": 155438, "name": "Pérgola"},
+ "changes": {
+  "summary": "9 created",
+  "created": [
+   {"name": "Cornisa", "tag": "Layer0", "box_mm": [[-110, -110, 2950], [10110, 8110, 3200]], "faces": 108, "solid": true, "id": 139142},
+   {"name": "Cornisa alta", "tag": "Layer0", "box_mm": [[-110, 3090, 5600], [6110, 8110, 5850]], "faces": 24, "solid": true, "id": 139576},
+   {"name": "N00 Carpintería", "tag": "Layer0", "box_mm": [[100, 140.5, 0], [9857.4, 7900, 2500]], "faces": 294, "groups_inside": 59, "id": 139674},
+   {"name": "N01 Carpintería", "tag": "Layer0", "box_mm": [[100, 3300, 3200], [5910, 7900, 5500]], "faces": 320, "groups_inside": 47, "id": 140062},
+   {"name": "Baranda escalera", "tag": "Layer0", "box_mm": [[11125, 1980, 0], [11175, 6780, 4204.6]], "faces": 454, "groups_inside": 43, "id": 140070},
+   {"name": "Galería", "tag": "Layer0", "box_mm": [[225, 2250, 0], [6550, 2350, 3000]], "faces": 222, "groups_inside": 37, "id": 142452},
+   {"name": "Baranda terraza", "tag": "Layer0", "box_mm": [[105, 105, 3200], [9895, 6780, 4200]], "faces": 1724, "groups_inside": 146, "id": 143490},
+   {"name": "Baranda descanso", "tag": "Layer0", "box_mm": [[5980, 6740, 3200], [11155, 7955, 4200]], "faces": 604, "groups_inside": 56, "id": 152284},
+   {"name": "Pérgola", "tag": "Layer0", "box_mm": [[6100, 3200, 3200], [9700, 7820, 5650]], "faces": 102, "groups_inside": 17, "id": 155438}],
+  "box_mm": [[-110, -110, 0], [11175, 8110, 5850]],
+  "checked_ms": 21.1},
+ "undo": {"label": "Plomada: 04_detalle", "steps": 1},
+ "ran_ms": 123.4
+}

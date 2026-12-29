@@ -1,0 +1,27 @@
+{
+ "unit": "mm",
+ "measures": [
+  {
+   "name": "vertical",
+   "along": [[5250, 5600, 9000], [5250, 5600, -250]],
+   "length": 9250,
+   "crosses": [
+    {"air": 2590.9},
+    {"piece": "Cubierta", "thick": 175.1, "from": [5250, 5600, 6409.1], "to": [5250, 5600, 6233.9]},
+    {"air": 3033.9},
+    {"piece": "N01 Losa", "thick": 200, "from": [5250, 5600, 3200], "to": [5250, 5600, 3000]},
+    {"air": 3000},
+    {"piece": "Zócalo", "thick": 150, "from": [5250, 5600, 0], "to": [5250, 5600, -150]},
+    {"piece": "Escalón", "thick": 100, "from": [5250, 5600, -150], "to": [5250, 5600, -250]}
+   ]
+  },
+  {
+   "name": "arco",
+   "at": [3550, 125, 1200],
+   "x": {"clear": 1300, "from": [2900, "N00 Muros"], "to": [4200, "N00 Muros"]},
+   "y": {"clear": null, "from": "open past 50000", "to": "open past 50000"},
+   "z": {"clear": null, "from": "open past 50000", "to": [2495.3, "N00 Muros"]}
+  },
+  {"name": "ranura", "size": {"piece": "N00 Muros", "tag": "Layer0", "min": [0, 0, 0], "max": [10000, 8000, 3000], "size": [10000, 8000, 3000], "area_m2": 234.736, "volume_m3": 23.0292, "thickness": 150}}
+ ]
+}

@@ -1,0 +1,92 @@
+---
+import '@fontsource/instrument-serif/400.css';
+import '@fontsource/ibm-plex-sans/400.css';
+import '@fontsource/ibm-plex-sans/500.css';
+import '@fontsource/ibm-plex-sans/600.css';
+import '@fontsource/jetbrains-mono/400.css';
+import '../styles/global.css';
+import { NAV, REPO, r } from '../data/rutas';
+interface Props { titulo: string; descripcion: string }
+const { titulo, descripcion } = Astro.props;
+const canonica = new URL(Astro.url.pathname, Astro.site);
+const aqui = Astro.url.pathname;
+---
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{titulo}</title>
+    <meta name="description" content={descripcion} />
+    <meta property="og:title" content={titulo} />
+    <meta property="og:description" content={descripcion} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={canonica} />
+    <meta property="og:image" content={new URL(r('/og.jpg'), Astro.site)} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="canonical" href={canonica} />
+    <meta name="theme-color" content="#F8F9FA" />
+    <link rel="icon" href={r('/favicon.svg')} type="image/svg+xml" />
+  </head>
+  <body>
+    <a class="salto" href="#contenido">Ir al contenido</a>
+    <header class="cab">
+      <div class="marco">
+        <a class="marca" href={r('/')} aria-label="Plomada, inicio">
+          <svg width="16" height="34" viewBox="0 0 16 34" aria-hidden="true"><path d="M7.4 0h1.2v14H7.4z" fill="currentColor" /><path d="M5 14h6v2.5l2.4 3.7L8 33 2.6 20.200 5 16.500z" fill="var(--accent)" /></svg>
+          Plomada <span class="num">0.8</span>
+        </a>
+        <button class="menu" type="button" aria-expanded="false" aria-controls="nav">Menú</button>
+        <nav id="nav" aria-label="Principal">
+          {NAV.map((n) => <a href={n.href} aria-current={aqui === n.href ? 'page' : undefined}>{n.texto}</a>)}
+          <a href={REPO}>GitHub</a>
+        </nav>
+      </div>
+    </header>
+    <main id="contenido"><slot /></main>
+    <footer class="pie">
+      <div class="marco">
+        <p>Plomada es software libre, con licencia MIT. Funciona con SketchUp Pro 2025 y 2026.</p>
+        <p>La casa de este sitio la construyó Plomada con los scripts que ves. Los renders son de Blender.</p>
+        <a class="enlace" href={REPO}>Código en GitHub</a>
+      </div>
+    </footer>
+    <script>
+      const b = document.querySelector<HTMLButtonElement>('.menu')!;
+      const poner = (v: boolean) => { b.setAttribute('aria-expanded', String(v)); b.textContent = v ? 'Cerrar' : 'Menú'; };
+      b.addEventListener('click', () => poner(b.getAttribute('aria-expanded') !== 'true'));
+      addEventListener('keydown', (e) => { if (e.key === 'Escape' && b.getAttribute('aria-expanded') === 'true') { poner(false); b.focus(); } });
+      document.addEventListener('click', async (e) => {
+        const c = (e.target as Element).closest<HTMLButtonElement>('[data-copiar]');
+        if (!c) return;
+        try { await navigator.clipboard.writeText(c.closest('.codigo')!.querySelector('pre')!.innerText); c.textContent = 'Copiado'; }
+        catch { c.textContent = 'No se pudo copiar'; }
+        setTimeout(() => (c.textContent = 'Copiar'), 1600);
+      });
+    </script>
+  </body>
+</html>
+<style>
+  .cab { position: sticky; top: 0; z-index: 20; background: var(--paper); border-bottom: 1px solid var(--rule); view-transition-name: cabecera; }
+  .cab .marco { height: var(--cabecera); display: flex; align-items: center; justify-content: space-between; gap: 2rem; }
+  .marca { align-self: stretch; display: inline-flex; align-items: center; gap: .6rem; font-size: var(--t-l); font-weight: 500; text-decoration: none; }
+  .marca svg { align-self: flex-start; }
+  .marca .num { color: var(--ink-soft); }
+  .marca:hover { color: var(--ink); }
+  nav { display: flex; align-self: stretch; gap: 1.75rem; font-size: var(--t-s); }
+  nav a { display: inline-flex; align-items: center; text-decoration: none; color: var(--ink-muted); }
+  nav a:hover { color: var(--ink); }
+  nav a[aria-current] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); }
+  .menu { display: none; min-height: 44px; padding: 0 .25rem; background: none; border: 0; font-weight: 500; }
+  @media (max-width: 980px) {
+    .menu { display: block; }
+    nav { display: none; position: absolute; inset: 100% 0 auto; flex-direction: column; gap: 0; padding: .5rem var(--margen) 1.5rem; background: var(--paper); border-bottom: 1px solid var(--rule-strong); font-size: var(--t-l); }
+    .menu[aria-expanded='true'] + nav { display: flex; }
+    nav a { min-height: 52px; }
+    nav a[aria-current] { box-shadow: none; color: var(--accent); }
+  }
+  .pie { border-top: 1px solid var(--rule); padding-block: 2.5rem; font-size: var(--t-s); color: var(--ink-muted); }
+  .pie .marco { display: grid; grid-template-columns: 1fr 1fr auto; gap: 1rem 3rem; align-items: start; }
+  .pie .enlace { min-height: 0; }
+  @media (max-width: 760px) { .pie .marco { grid-template-columns: 1fr; } }
+</style>

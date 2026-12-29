@@ -1,0 +1,39 @@
+{
+  "walls": 4,
+  "openings": 11,
+  "doors": 4,
+  "windows": 7,
+  "rooms": 4,
+  "stairs": 0,
+  "furniture": 0,
+  "furniture_source": "library",
+  "site": {
+    "objects": 0,
+    "paving": 0,
+    "decks": 0,
+    "pools": 0,
+    "fences": 0,
+    "objects_placed": 0
+  },
+  "wall_faces": 78,
+  "internal_faces_removed": 0,
+  "manifold": true,
+  "groups": [
+    "N00_muros",
+    "N00_losa"
+  ],
+  "storey": "N00",
+  "elevation": 0.0,
+  "storey_height": 2800.0,
+  "roof": "none",
+  "stair_wells": 0,
+  "warnings": [],
+  "undo": "one step: Plomada: build from AutoCAD (casa_minimalista.dxf)",
+  "job_id": "j47",
+  "steps": 26,
+  "elapsed_ms": 1450.1,
+  "max_step_ms": 93.3,
+  "dxf": "C:\\mcp\\plomada-mcp\\tests\\fixtures\\casa_minimalista.dxf",
+  "records": 19,
+  "units": "mm"
+}

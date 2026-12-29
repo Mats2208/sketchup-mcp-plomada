@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.astro/
+modelo/home/
+modelo/renders/prueba_*
+verificacion/
+__pycache__/

@@ -1,0 +1,106 @@
+---
+import { r } from '../../data/rutas';
+import { Image } from 'astro:assets';
+import Base from '../../layouts/Base.astro';
+import Codigo from '../../components/Codigo.astro';
+import { scripts, trozo, salidas } from '../../data/casa';
+import despiece from '../../../modelo/renders/web/despiece.png';
+const partes = [
+  ['01_ejes.rb', 'Planta en el piso y zócalo'],
+  ['02_muros.rb', 'Muros de planta baja y losa'],
+  ['03_planta_alta.rb', 'Volumen alto, techo y escalera'],
+  ['04_detalle.rb', 'Cornisas, carpintería, barandas y pérgola'],
+  ['05_sitio.rb', 'Escalón, base y árboles'],
+];
+const bien = `created
+  N00 Muros   166 caras   sólido: true
+              [0, 0, 0] a [10000, 8000, 3000] mm
+  N01 Losa     20 caras   sólido: true
+              [0, 0, 3000] a [10000, 8000, 3200] mm
+
+undo     1 paso, "Plomada: 02_muros"
+ran_ms   ${salidas[1].ran_ms.toFixed(1)}`;
+const mal = `InvalidParams: opening wall_1_2 spans the corner
+of wall wall_1 at offset 6000 (it runs 5200-6700);
+an opening must sit inside one straight run
+
+error_ejemplo.rb:3
+    1 | require_relative '00_datos'
+    2 |
+>   3 | K.walls([{ path: Casa::ALTA, closed: true, …
+    4 |            openings: [{ at: 900, width: 1500, …
+
+The model is back as it was before this run.`;
+---
+<Base titulo="Ruby en Plomada: un script por parte del edificio" descripcion="Cómo se modela con execute_ruby: un script por parte, un solo paso de deshacer y una respuesta que dice qué cambió en el modelo.">
+  <section class="marco cabeza">
+    <h1>Un script para cada parte del edificio</h1>
+    <p class="lead">El agente usa <code>execute_ruby</code> y tiene toda la API de SketchUp. Si algo cambia, corrige el script de esa parte y lo vuelve a correr.</p>
+  </section>
+
+  <section class="marco despiece">
+    <ol>
+      {[...partes].reverse().map(([a, t], i) => (
+        <li><span class="num">{a}</span><span>{t}</span><span class="num suave">{Math.round(salidas[4 - i].ran_ms)} ms</span></li>
+      ))}
+    </ol>
+    <Image src={despiece} alt="La casa despiezada en vertical: zócalo con escalera, planta baja, terraza con pérgola, planta alta y techo" widths={[600, 1000, 1500]} sizes="(max-width: 980px) 100vw, 55vw" quality={84} loading="eager" />
+  </section>
+
+  <section class="banda tono">
+    <div class="marco">
+      <div class="dos">
+        <h2>Cada corrida cuenta qué pasó</h2>
+        <p class="suave">Plomada compara el modelo antes y después. Si el script falla, señala la línea y deja todo como estaba.</p>
+      </div>
+      <div class="pestanas" role="tablist" aria-label="Resultado de la corrida">
+        <button role="tab" id="t-bien" aria-controls="p-bien" aria-selected="true">Sale bien</button>
+        <button role="tab" id="t-mal" aria-controls="p-mal" aria-selected="false" tabindex="-1">Falla</button>
+      </div>
+      <div class="corrida" role="tabpanel" id="p-bien" aria-labelledby="t-bien">
+        <Codigo nombre="02_muros.rb" codigo={trozo(scripts.r2, 'K.walls')} />
+        <div class="respuesta"><p class="num">Respuesta</p><pre tabindex="0">{bien}</pre></div>
+      </div>
+      <div class="corrida" role="tabpanel" id="p-mal" aria-labelledby="t-mal" hidden>
+        <Codigo nombre="error_ejemplo.rb" codigo={trozo(scripts.error, 'K.walls')} />
+        <div class="respuesta falla"><p class="num">Error, modelo sin cambios</p><pre tabindex="0">{mal}</pre></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="banda">
+    <div class="marco reglas">
+      <h2>Lo que conviene saber</h2>
+      <dl>
+        <div><dt>Cada pieza en su grupo, con nombre</dt><dd>La geometría suelta que se toca se pega. Con nombre, el script borra lo suyo y lo rehace.</dd></div>
+        <div><dt>La API trabaja en pulgadas</dt><dd>Escribí <code>2800.mm</code>. El Kit y todo lo que Plomada responde ya están en milímetros.</dd></div>
+        <div><dt>Un script es un paso de deshacer</dt><dd>Tiene 60 segundos por defecto y hasta 600 si se los das con <code>deadline_s</code>.</dd></div>
+        <div><dt>Para guardar, <code>save_model</code></dt><dd>Los diálogos congelan SketchUp, así que Plomada rechaza <code>Model#save</code> y cualquier ventana.</dd></div>
+      </dl>
+    </div>
+    <div class="marco sigue"><a class="boton" href={r('/ruby/kit/')}>Ver las funciones del Kit</a></div>
+  </section>
+</Base>
+<script>import '../../scripts/pestanas';</script>
+<style>
+  .despiece { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 3rem; align-items: center; padding-bottom: 4rem; }
+  .despiece ol { border-top: 1px solid var(--rule-strong); }
+  .despiece li { max-width: none; display: grid; grid-template-columns: 11.5rem 1fr auto; gap: 1rem; align-items: baseline; padding-block: 1.25rem; border-bottom: 1px solid var(--rule); }
+  .dos { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem 4rem; align-items: end; margin-bottom: 2.5rem; }
+  .corrida { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem 4rem; padding-top: 1.5rem; }
+  .corrida[hidden] { display: none; }
+  .corrida :global(.codigo) { border-top: 0; }
+  .respuesta p { display: flex; align-items: center; min-height: 44px; color: var(--ok); }
+  .respuesta.falla p { color: var(--err); }
+  .respuesta pre { overflow-x: auto; font-size: var(--t-xs); line-height: 1.75; padding-top: .25rem; }
+  .reglas { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 2rem 4rem; }
+  .reglas div { padding-block: 1.4rem; border-top: 1px solid var(--rule); display: grid; gap: .35rem; }
+  .reglas dt { font-weight: 600; }
+  .reglas dd { color: var(--ink-muted); }
+  .sigue { margin-top: 3rem; }
+  @media (max-width: 980px) {
+    .despiece, .dos, .corrida, .reglas { grid-template-columns: minmax(0, 1fr); }
+    .despiece :global(img) { order: -1; }
+  }
+  @media (max-width: 560px) { .despiece li { grid-template-columns: 1fr auto; } .despiece li span:nth-child(2) { grid-column: 1 / -1; grid-row: 2; } }
+</style>

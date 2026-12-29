@@ -1,0 +1,57 @@
+---
+import { r } from '../../data/rutas';
+import { Image } from 'astro:assets';
+import Base from '../../layouts/Base.astro';
+import Codigo from '../../components/Codigo.astro';
+import kit from '../../data/kit.json';
+const imgs = import.meta.glob<{ default: ImageMetadata }>('../../../modelo/renders/web/kit_*.png', { eager: true });
+const img = (id: string) => imgs[`../../../modelo/renders/web/kit_${id}.png`]?.default;
+const grupos = [...new Set(kit.map((f) => f.grupo))];
+---
+<Base titulo="Plomada::Kit, las funciones de Ruby para construir" descripcion="Muros, losas, techos, escaleras, barandas y molduras en Ruby, en milímetros. Cada función con el código y lo que dibuja.">
+  <section class="marco cabeza">
+    <h1>Plomada::Kit, para lo que cuesta dibujar a mano</h1>
+    <p class="lead">Son {kit.length} funciones en milímetros. Cada una dibuja una pieza y te devuelve su grupo para que lo sigas editando. Las imágenes son lo que dibuja el código de al lado.</p>
+  </section>
+  <section class="marco" data-catalogo>
+    <div class="filtros">
+      <div><label class="oculto" for="q">Buscar una función</label><input class="buscar" id="q" type="search" placeholder="Buscar: moldura, vidrio, stairs" autocomplete="off" /></div>
+      <div class="pestanas" data-filtro="grupo" role="group" aria-label="Filtrar por tipo">
+        <button type="button" value="" aria-pressed="true">Todas</button>
+        {grupos.map((g) => <button type="button" value={g} aria-pressed="false">{g}</button>)}
+      </div>
+      <p class="num suave" aria-live="polite" data-cuenta>{kit.length} de {kit.length}</p>
+    </div>
+    <ul>
+      {kit.map((f) => {
+        const i = img(f.id);
+        return (
+          <li id={f.id} data-fila={`${f.id} ${f.grupo} ${f.firma} ${f.que}`} data-grupo={f.grupo} class:list={{ chica: !i }}>
+            {i && <Image src={i} alt={`Lo que dibuja el ejemplo de K.${f.id}`} widths={[400, 700, 900]} sizes="(max-width: 980px) 90vw, 400px" quality={84} loading="eager" />}
+            <div class="texto"><h2>{f.id}</h2><p class="num firma">{f.firma}</p><p class="suave">{f.que}</p></div>
+            <Codigo codigo={f.codigo} nombre={`K.${f.id}`} titulo={false} />
+          </li>
+        );
+      })}
+    </ul>
+    <p class="nada" data-vacio hidden>Ninguna función coincide. Probá con otra palabra o con «Todas».</p>
+  </section>
+  <section class="marco sigue"><p>¿Y si el Kit no alcanza? Es Ruby común: seguís con la API de SketchUp en el mismo script.</p><a class="enlace" href={r('/mcp/')}>Cómo revisa el agente lo que hizo</a></section>
+</Base>
+<script>import '../../scripts/filtrar';</script>
+<style>
+  .filtros { display: grid; grid-template-columns: 22rem 1fr auto; gap: 1rem 3rem; align-items: center; }
+  li { max-width: none; display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 3.6fr) minmax(0, 5.4fr); gap: 1rem clamp(1.5rem, 3vw, 3rem); align-items: center; padding-block: 1.5rem; border-bottom: 1px solid var(--rule); scroll-margin-top: 90px; }
+  li[hidden] { display: none; }
+  li.chica .texto { grid-column: 1 / span 2; }
+  .texto { display: grid; gap: .6rem; }
+  .firma { color: var(--cad); overflow-wrap: anywhere; }
+  li :global(.codigo) { border-block: 0; }
+  .nada { padding-block: 4rem; }
+  .sigue { padding-block: 4rem 6rem; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 3rem; }
+  @media (max-width: 980px) {
+    .filtros, li { grid-template-columns: minmax(0, 1fr); }
+    li.chica .texto { grid-column: auto; }
+    li :global(img) { max-width: 22rem; margin-inline: auto; width: 100%; }
+  }
+</style>

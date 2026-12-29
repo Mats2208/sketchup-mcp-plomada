@@ -1,0 +1,16 @@
+---
+import { Code } from 'astro:components';
+interface Props { codigo: string; lenguaje?: any; nombre?: string; titulo?: boolean }
+const { codigo, lenguaje = 'ruby', nombre, titulo = true } = Astro.props;
+---
+<div class="codigo">
+  <div class="barra"><span class="num">{titulo && nombre}</span><button type="button" data-copiar aria-label={`Copiar ${nombre ?? 'código'}`}>Copiar</button></div>
+  <Code code={codigo} lang={lenguaje} theme="css-variables" />
+</div>
+<style>
+  .codigo { border-block: 1px solid var(--rule-strong); min-width: 0; }
+  .barra { display: flex; justify-content: space-between; align-items: center; color: var(--ink-soft); min-height: 44px; }
+  .barra button { background: none; border: 0; padding: 0 .25rem; min-height: 44px; font-size: var(--t-xs); color: var(--ink-soft); }
+  .barra button:hover { color: var(--accent); }
+  .codigo :global(pre) { overflow-x: auto; padding: .25rem 0 1.25rem; font-size: var(--t-xs); line-height: 1.75; scrollbar-width: thin; }
+</style>

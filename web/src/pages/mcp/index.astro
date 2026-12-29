@@ -1,0 +1,96 @@
+---
+import { r } from '../../data/rutas';
+import { Image } from 'astro:assets';
+import Base from '../../layouts/Base.astro';
+import planta from '../../../modelo/salidas/mcp/planta.jpg';
+import abierta from '../../../modelo/salidas/mcp/abierta.jpg';
+import frente from '../../../modelo/salidas/mcp/frente.jpg';
+import compare from '../../../modelo/salidas/compare.png';
+const ojos = [
+  { id: 'look', img: abierta, alt: 'La casa cortada a 2,40 m del piso, vista desde el aire', titulo: 'La mira desde donde haga falta',
+    texto: 'Lados, cortes, altura del ojo o una pieza sola, en una llamada. No mueve tu cámara ni toca tu lista de deshacer.',
+    pide: `look(views=[{"from": "aerial_se",\n             "cut": {"axis": "z", "at": 2400}}])`, da: 'Una imagen por vista y una hoja de contacto con todas.' },
+  { id: 'measure', img: planta, alt: 'Planta de la casa cortada a 1,50 m, con reglas en milímetros', titulo: 'Mide la geometría real',
+    texto: 'Luces, alturas, espesores, áreas y el paso más angosto de un corredor. No importa quién dibujó el modelo.',
+    pide: `measure(items=[{"at": [3550, 125, 1200],\n               "of": "N00 Muros"}])`, da: 'x: 1300 mm libres, de 2900 a 4200.' },
+  { id: 'inspect', img: frente, alt: 'Fachada de la casa con reglas en milímetros', titulo: 'Busca lo que parece raro',
+    texto: 'Sólidos abiertos, copias encimadas, piezas en el aire o que se atraviesan. Son observaciones con su lugar, y vos decidís.',
+    pide: 'inspect()', da: 'Cornisa con Descanso: se meten 110 mm, en [10013, 6919, 3075]. Sin sólidos abiertos ni duplicados.' },
+  { id: 'compare', img: compare, alt: 'Planta comparada con el DXF: una ventana corrida marcada en rojo y azul con el número 1', titulo: 'Contrasta con el plano',
+    texto: 'Corta el modelo en planta y lo pone sobre el DXF. Acá corrimos una ventana a propósito y la encontró.',
+    pide: 'compare(path="casa_minimalista.dxf",\n        elevation=0)', da: 'window W7 of wall EXT: moved 400 mm (-400 in y)' },
+];
+---
+<Base titulo="El MCP de Plomada: ver, medir, revisar y comparar" descripcion="Cuatro herramientas para que el agente revise lo que hizo en SketchUp sin cambiar nada en el modelo.">
+  <section class="marco cabeza">
+    <h1>Un agente que mira lo que hizo</h1>
+    <p class="lead">El MCP le da al agente cuatro formas de revisar el modelo. Ninguna cambia nada, y sirven también para lo que dibujaste vos.</p>
+  </section>
+
+  <section class="marco visor">
+    <div class="pestanas" role="tablist" aria-label="Herramientas para revisar">
+      {ojos.map((o, i) => <button role="tab" id={`t-${o.id}`} aria-controls={`p-${o.id}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}><code>{o.id}</code></button>)}
+    </div>
+    {ojos.map((o, i) => (
+      <div class="panel" role="tabpanel" id={`p-${o.id}`} aria-labelledby={`t-${o.id}`} hidden={i !== 0}>
+        <div class="foto"><Image src={o.img} alt={o.alt} widths={[700, 1100, 1500]} sizes="(max-width: 980px) 100vw, 60vw" loading="eager" /></div>
+        <div class="texto">
+          <h2>{o.titulo}</h2>
+          <p class="suave">{o.texto}</p>
+          <dl><dt>El agente pide</dt><dd><pre tabindex="0">{o.pide}</pre></dd><dt>Plomada responde</dt><dd class="num">{o.da}</dd></dl>
+        </div>
+      </div>
+    ))}
+  </section>
+
+  <section class="banda tono camino">
+    <div class="marco">
+      <h2>Todo pasa en tu computadora</h2>
+      <ol>
+        <li><h3>Tu agente</h3><p class="suave">Claude Code, Codex, Cursor o cualquier cliente MCP. Habla por stdio.</p></li>
+        <li><h3>plomada-mcp</h3><p class="suave">El servidor en Python. Lee DXF y DWG aunque SketchUp esté cerrado.</p></li>
+        <li><h3>SketchUp</h3><p class="suave">La extensión escucha solo en 127.0.0.1, pide un token y avanza de a pasos cortos.</p></li>
+      </ol>
+      <p class="suave nota">Mientras corre un script o una exportación, SketchUp no contesta. <code>status</code> te dice con qué está ocupado y hace cuánto.</p>
+    </div>
+  </section>
+
+  <section class="marco banda entrega">
+    <h2>Y cuando está listo, lo entrega</h2>
+    <dl>
+      <div><dt><code>export_drawings</code></dt><dd>Plantas, fachadas, cortes y axonometrías en PNG, todas a la misma escala.</dd></div>
+      <div><dt><code>export_model</code></dt><dd>Un GLB para Blender. Abre el archivo, lo verifica y nombra lo que quedó afuera.</dd></div>
+      <div><dt><code>save_model</code></dt><dd>Guarda sin el diálogo de purgar, que en SketchUp 2025 deja todo trabado.</dd></div>
+    </dl>
+    <a class="boton" href={r('/mcp/herramientas/')}>Ver las 51 herramientas</a>
+  </section>
+</Base>
+<script>import '../../scripts/pestanas';</script>
+<style>
+  .visor { padding-bottom: clamp(3.5rem, 8vw, 7rem); }
+  .visor .pestanas button { font-size: clamp(var(--t-s), 4vw, var(--t-l)); }
+  @media (max-width: 560px) { .visor .pestanas { gap: 0 1.1rem; justify-content: space-between; } }
+  .panel { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 2rem 4rem; align-items: center; padding-top: 2rem; }
+  .panel[hidden] { display: none; }
+  .foto { background: #fff; aspect-ratio: 10 / 7; display: grid; place-items: center; }
+  .foto :global(img) { width: 100%; height: 100%; object-fit: contain; }
+  .texto { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .panel dl { margin-top: .75rem; border-top: 1px solid var(--rule-strong); padding-top: 1rem; font-size: var(--t-s); }
+  .panel dt { color: var(--ink-soft); }
+  .panel dd { overflow-wrap: anywhere; margin-bottom: 1rem; padding-top: .3rem; }
+  .panel dl, .texto { min-width: 0; }
+  .panel pre { font-size: var(--t-xs); line-height: 1.7; overflow-x: auto; }
+  .camino ol { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 2.5rem; border-top: 1px solid var(--accent); }
+  .camino li { position: relative; padding: 1.75rem 2rem 0 0; }
+  .camino li::before { content: ''; position: absolute; top: -5px; left: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+  .nota { margin-top: 2.5rem; }
+  .entrega { display: grid; gap: 2rem; justify-items: start; }
+  .entrega dl { width: 100%; }
+  .entrega dl div { display: grid; grid-template-columns: 16rem 1fr; gap: .25rem 2rem; padding-block: 1.1rem; border-top: 1px solid var(--rule); }
+  @media (max-width: 980px) {
+    .panel, .entrega dl div { grid-template-columns: minmax(0, 1fr); }
+    .camino ol { grid-template-columns: 1fr; border-top: 0; border-left: 1px solid var(--accent); }
+    .camino li { padding: 0 0 1.75rem 1.5rem; }
+    .camino li::before { top: .55rem; left: -5px; }
+  }
+</style>

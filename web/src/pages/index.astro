@@ -1,0 +1,200 @@
+---
+import { r } from '../data/rutas';
+import { Image } from 'astro:assets';
+import { Code } from 'astro:components';
+import Base from '../layouts/Base.astro';
+import { scripts, trozo, salidas, totalMs, cruces, arcoLibre, puntos } from '../data/casa';
+import e1 from '../../modelo/renders/web/etapa_1.png';
+import e2 from '../../modelo/renders/web/etapa_2.png';
+import e3 from '../../modelo/renders/web/etapa_3.png';
+import e4 from '../../modelo/renders/web/etapa_4.png';
+import calle from '../../modelo/renders/web/calle.png';
+import corte from '../../modelo/salidas/mcp/corte.jpg';
+
+const etapas = [e1, e2, e3, e4];
+const pasos = [
+  { titulo: 'La planta es una lista de puntos', texto: 'El tercer número de un punto es el bulge, la curva que arranca ahí. Con 0.4142 sale un cuarto de círculo.',
+    archivo: '01_ejes.rb', codigo: trozo(scripts.r0, '  PLANTA', '  ZOCALO').replace(/^  /gm, '').replaceAll('.freeze', '') },
+  { titulo: 'Los muros salen como un solo sólido', texto: 'Las esquinas van a inglete, y los arcos y las ranuras de la curva quedan cortados con sus jambas.',
+    archivo: '02_muros.rb', codigo: trozo(scripts.r2, 'K.walls', "\n\nK.slab") },
+  { titulo: 'El techo y la escalera se calculan', texto: 'Das la pendiente y el alero, y el techo se resuelve. Das la altura, y la escalera reparte los escalones hasta la terraza.',
+    archivo: '03_planta_alta.rb', codigo: trozo(scripts.r3, 'K.roof', '\n\nK.slab') },
+  { titulo: 'El detalle también es código', texto: 'La cornisa es un perfil que recorre la planta, curva incluida. Cada hueco recibe su hoja y la baranda sube con la escalera.',
+    archivo: '04_detalle.rb', codigo: trozo(scripts.r4, 'moldura =', '\n\n# Los arcos') },
+];
+const niveles = [
+  { p: puntos.n0, t: '±0,00', desde: 1 }, { p: puntos.n1, t: '+3,20', desde: 2 },
+  { p: puntos.n2, t: '+5,90', desde: 3, largo: true }, { p: puntos.n3, t: '+7,14', desde: 3 },
+];
+const coma = (v: number) => (v / 1000).toLocaleString('es', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// Posición en la imagen del corte (px) de un punto y, z en mm
+const [W, H] = [corte.width, corte.height];
+const px = (y: number) => ((438 + y * 0.17356) / W) * 100;
+const pz = (z: number) => ((1292 - z * 0.17357) / H) * 100;
+const lecturas = [
+  { t: 'Techo', v: cruces[1].thick!, z: cruces[1].from![2] - 88 },
+  { t: 'Libre, planta alta', v: cruces[2].air!, z: 4700 },
+  { t: 'Losa', v: cruces[3].thick!, z: 3100 },
+  { t: 'Libre, planta baja', v: cruces[4].air!, z: 1500 },
+];
+const mm = (v: number) => Math.round(v).toLocaleString('es', { useGrouping: 'always' } as any);
+---
+<Base titulo="Plomada: arquitectura escrita en Ruby para SketchUp" descripcion="Plomada conecta tu agente de código con SketchUp. Escribe la geometría en Ruby, la mira, la mide en milímetros y la exporta.">
+  <section class="obra marco" data-obra>
+    <div class="intro" data-paso="0">
+      <h1>Arquitectura escrita en Ruby, medida en milímetros</h1>
+      <p class="lead">Plomada conecta tu agente de código con SketchUp. El agente escribe la geometría, mira lo que hizo, lo mide y lo corrige.</p>
+      <div class="acciones">
+        <a class="boton" href={r('/docs/instalacion/')}>Instalar</a>
+        <a class="enlace" href={r('/ruby/')}>Cómo se trabaja</a>
+      </div>
+    </div>
+
+    <div class="hilo" aria-hidden="true"><div class="hilo-caja"><div class="pendulo" data-pendulo>
+      <svg width="24" height="46" viewBox="0 0 24 46"><path d="M8 0h8v5l5 8L12 45 3 13l5-8z" fill="var(--accent)" /><path d="M8 5h8" stroke="var(--paper)" /></svg>
+    </div></div></div>
+
+    <div class="escena"><div class="escena-caja">
+      <div class="lamina" data-lamina data-etapa="4">
+        {etapas.map((e, i) => (
+          <Image src={e} alt={i === 3 ? 'Maqueta de la casa terminada: arcos, esquina curva, escalera exterior, terraza con pérgola y techo de tejas' : ''} widths={[640, 1000, 1500, 2000]} sizes="(max-width: 980px) 100vw, 58vw" quality={82}
+            loading="eager" fetchpriority={i === 3 ? 'high' : 'low'} data-n={i + 1} class="etapa" />
+        ))}
+        {niveles.map((n) => (
+          <span class:list={['nivel num', { largo: n.largo }]} data-desde={n.desde} style={`left:${n.p[0]}%;top:${n.p[1]}%`}>{n.t}</span>
+        ))}
+      </div>
+    </div></div>
+
+    <ol class="pasos">
+      {pasos.map((p, i) => (
+        <li data-paso={i + 1}>
+          <h2>{p.titulo}</h2>
+          <p class="suave">{p.texto}</p>
+          <Code code={p.codigo} lang="ruby" theme="css-variables" />
+          <p class="num suave">{p.archivo} corrió en {Math.round(salidas[i].ran_ms)} ms</p>
+        </li>
+      ))}
+    </ol>
+  </section>
+
+  <section class="banda tono">
+    <div class="marco medir">
+      <div class="medir-texto">
+        <h2>Después de cada script, mira y mide</h2>
+        <p class="suave">Este corte lo devolvió <code>look</code>, con la regla en milímetros. Las alturas las leyó <code>measure</code> sobre la geometría real, bajando una vertical por la casa.</p>
+        <dl>
+          {lecturas.map((l) => <div><dt>{l.t}</dt><dd class="num">{mm(l.v)} mm</dd></div>)}
+          <div><dt>Luz de cada arco</dt><dd class="num">{mm(arcoLibre)} mm</dd></div>
+        </dl>
+        <a class="enlace" href={r('/mcp/')}>Qué ve el agente</a>
+      </div>
+      <figure class="corte">
+        <Image src={corte} alt="Corte de la casa: galería con arco, planta baja, losa, planta alta y techo, con reglas en milímetros" widths={[700, 1100, 1600, 2066]} sizes="(max-width: 980px) 100vw, 62vw" loading="eager" />
+        <span class="vertical" style={`left:${px(5600)}%;top:0;height:${pz(0)}%`}></span>
+        {lecturas.map((l) => <span class="cota num" style={`left:${px(5600)}%;top:${pz(l.z)}%`}>{mm(l.v)}</span>)}
+      </figure>
+    </div>
+  </section>
+
+  <section class="banda final">
+    <div class="marco">
+      <Image src={calle} alt="Render de la casa a la altura de la calle, con los tres arcos, la esquina curva y la escalera a la terraza" widths={[800, 1400, 2000, 2400]} sizes="(max-width: 1360px) 100vw, 1360px" quality={84} loading="eager" />
+      <div class="cierre">
+        <h2>Cinco scripts y {totalMs} ms de Ruby</h2>
+        <div>
+          <p>El modelo queda en SketchUp, editable como cualquier otro. De ahí salen los planos y un GLB verificado para Blender, donde se hizo este render.</p>
+          <div class="acciones"><a class="boton" href={r('/docs/instalacion/')}>Instalar Plomada</a><a class="enlace" href={r('/flujo/')}>Empezar desde un plano CAD</a></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</Base>
+
+<script>
+  const obra = document.querySelector<HTMLElement>('[data-obra]')!;
+  const lamina = obra.querySelector<HTMLElement>('[data-lamina]')!;
+  const pend = obra.querySelector<HTMLElement>('[data-pendulo]')!;
+  const pasos = [...obra.querySelectorAll<HTMLElement>('[data-paso]')];
+  const quieto = matchMedia('(prefers-reduced-motion: reduce)');
+  const chico = matchMedia('(max-width: 980px)');
+  let ang = 0, vel = 0, yPrev = scrollY, tPrev = 0, corriendo = false;
+
+  function leer() {
+    // La etapa es la del último paso cuyo título pasó la línea de lectura
+    const linea = innerHeight * (chico.matches ? 0.8 : 0.62);
+    let n = 0;
+    for (const p of pasos) if (p.getBoundingClientRect().top < linea) n = Number(p.dataset.paso);
+    lamina.dataset.etapa = String(n || 4);
+    const r = obra.getBoundingClientRect();
+    const av = Math.min(1, Math.max(0, -r.top / Math.max(1, r.height - innerHeight)));
+    pend.style.setProperty('--baja', String(0.3 + av * 0.6));
+  }
+  // Péndulo amortiguado: el scroll lo empuja y siempre vuelve a la vertical
+  function cuadro(t: number) {
+    const dt = Math.min(0.032, (t - tPrev) / 1000 || 0.016); tPrev = t;
+    vel += (-38 * ang - 3.4 * vel) * dt; ang += vel * dt;
+    pend.style.setProperty('--giro', `${ang.toFixed(3)}deg`);
+    if (Math.abs(ang) > 0.01 || Math.abs(vel) > 0.02) requestAnimationFrame(cuadro);
+    else { corriendo = false; pend.style.setProperty('--giro', '0deg'); }
+  }
+  addEventListener('scroll', () => {
+    leer();
+    if (quieto.matches || chico.matches) return;
+    vel = Math.max(-14, Math.min(14, vel + (scrollY - yPrev) * 0.035)); yPrev = scrollY;
+    if (!corriendo) { corriendo = true; tPrev = performance.now(); requestAnimationFrame(cuadro); }
+  }, { passive: true });
+  addEventListener('resize', leer);
+  leer();
+</script>
+
+<style>
+  .obra { display: grid; grid-template-columns: minmax(0, 5fr) 72px minmax(0, 7fr); }
+  .intro { grid-column: 1; grid-row: 1; min-height: calc(100svh - var(--cabecera)); display: flex; flex-direction: column; justify-content: center; gap: 1.75rem; padding-bottom: 6vh; }
+  .hilo { grid-column: 2; grid-row: 1 / span 2; }
+  .escena { grid-column: 3; grid-row: 1 / span 2; }
+  .hilo-caja { position: sticky; top: var(--cabecera); height: calc(100svh - var(--cabecera)); overflow: hidden; }
+  .pendulo { position: absolute; inset: 0; transform-origin: 50% 0; transform: rotate(var(--giro, 0deg)) translateY(calc((var(--baja, .3) - 1) * 100%)); }
+  .pendulo::before { content: ''; position: absolute; left: 50%; top: 0; bottom: 45px; width: 1px; background: var(--accent); }
+  .pendulo svg { position: absolute; left: calc(50% - 11.500px); bottom: 0; }
+  .escena-caja { position: sticky; top: var(--cabecera); height: calc(100svh - var(--cabecera)); display: grid; align-items: center; }
+  .lamina { position: relative; margin-right: calc(var(--margen) * -1); aspect-ratio: 5 / 4; }
+  .etapa { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .45s var(--salida); }
+  .lamina[data-etapa='1'] [data-n='1'], .lamina[data-etapa='2'] [data-n='2'], .lamina[data-etapa='3'] [data-n='3'], .lamina[data-etapa='4'] [data-n='4'] { opacity: 1; }
+  .nivel { position: absolute; transform: translate(calc(-100% - 10px), -100%); padding-right: 6px; width: 74px; border-bottom: 1px solid var(--ink); color: var(--ink); opacity: 0; transition: opacity .3s var(--salida); }
+  .nivel.largo { width: 118px; }
+  .lamina[data-etapa='4'] .nivel, .nivel[data-desde='1'], .lamina:is([data-etapa='2'], [data-etapa='3']) .nivel[data-desde='2'], .lamina[data-etapa='3'] .nivel[data-desde='3'] { opacity: 1; }
+
+  .pasos { grid-column: 1; grid-row: 2; padding-bottom: 14vh; }
+  .pasos li { max-width: none; min-height: 84svh; display: flex; flex-direction: column; justify-content: center; gap: 1rem; }
+  .pasos :global(pre) { margin-top: .75rem; padding: 1.1rem 0; border-block: 1px solid var(--rule-strong); overflow-x: auto; font-size: var(--t-xs); line-height: 1.75; scrollbar-width: thin; }
+
+  .medir { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: clamp(2rem, 5vw, 5rem); align-items: center; }
+  .medir-texto { display: grid; gap: 1.25rem; }
+  dl div { display: flex; justify-content: space-between; gap: 1rem; padding-block: .7rem; border-bottom: 1px solid var(--rule-strong); }
+  dd { font-size: var(--t-s); }
+  .corte { position: relative; background: #fff; }
+  .corte :global(img) { width: 100%; }
+  .vertical { position: absolute; width: 1px; background: var(--accent); }
+  .cota { position: absolute; transform: translate(10px, -50%); background: var(--accent); color: #fff; padding: .1rem .4rem; }
+
+  .final { padding-top: clamp(1rem, 3vw, 3rem); }
+  .cierre { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem 4rem; }
+  .cierre h2 { max-width: 12ch; }
+  .cierre > div { display: grid; gap: 1.5rem; }
+
+  @media (max-width: 980px) {
+    .obra { display: block; }
+    .hilo { display: none; }
+    .intro { min-height: 0; padding-block: 2.75rem 1.5rem; }
+    .escena { position: sticky; top: var(--cabecera); z-index: 5; margin-inline: calc(var(--margen) * -1); background: var(--paper); border-bottom: 1px solid var(--rule); }
+    .escena-caja { position: static; height: auto; }
+    .lamina { margin: 0 auto; width: min(100%, calc(42svh * 1.25)); }
+    .nivel.largo { width: 82px; }
+    .nivel { width: 52px; transform: translate(calc(-100% - 4px), -100%); }
+    .pasos { padding-block: 2rem 1rem; }
+    .pasos li { min-height: 62svh; justify-content: flex-start; padding-block: 1.5rem 2.5rem; }
+    .medir, .cierre { grid-template-columns: minmax(0, 1fr); }
+    .corte { margin-inline: calc(var(--margen) * -1); order: -1; }
+  }
+</style>

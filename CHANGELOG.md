@@ -6,13 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.8.0] - 2026-12-17
+## [0.8.0] - 2026-12-29
 
 Ruby free, and feedback. The agent understands the drawing or the brief, reasons, creates freely in Ruby, and Plomada
 tells it what really happened. The parametric builders stay, as an option. The design and its principles are in
 [docs/PLAN_0.8.md](docs/PLAN_0.8.md).
 
 ### Added
+- **Website** (Spanish): <https://mats2208.github.io/sketchup-mcp-plomada/>. Its source is in `web/`; the house on it is built by the scripts in `web/modelo/ruby`.
 - **`execute_ruby` takes `path`** (an absolute `.rb` file; `__FILE__`, `__dir__` and `require_relative` work), **`args`**
   (JSON the code reads as `args['name']`), **`deadline_s`** (1 to 600, default 60), **`label`** (the name of the undo step)
   and **`capture`** (`changes`, `current` or `fit`: also returns an image taken after the run).
@@ -90,6 +91,8 @@ tells it what really happened. The parametric builders stay, as an option. The d
 - Documentation rewritten around that way of working: README, SECURITY, `docs/` and `skill/`.
 
 ### Fixed
+- **The install no longer fails with a newer uv.** The project asked for exactly uv 0.11.25, so `install.ps1` stopped at `uv sync`
+  with any other version. It now takes 0.11.25 or newer.
 - `write_plan_dxf` failed on a plan that has `objects`; it now writes them, and `build_from_autocad` reads them back.
 - A flight of stairs whose riser is taller than the concrete is thick did not close; its soffit now meets the last tread.
 - A plain `rescue` in the code swallowed the deadline of `execute_ruby` (it was a `StandardError`); it no longer does, and one
@@ -584,11 +587,12 @@ First release. The SketchUp extension and the Python bridge version together.
 - PBR is detected through `Sketchup::Material#metallic_factor=`, the method SketchUp 2025 actually has, not through
   `metalness=`.
 
-[0.6.1]: https://github.com/Mats2208/plomada-sketchup-mcp/releases/tag/v0.6.1
-[0.6.0]: https://github.com/Mats2208/plomada-sketchup-mcp/releases/tag/v0.6.0
-[0.5.0]: https://github.com/Mats2208/plomada-sketchup-mcp/releases/tag/v0.5.0
-[0.4.0]: https://github.com/Mats2208/plomada-sketchup-mcp/releases/tag/v0.4.0
-[0.3.0]: https://github.com/Mats2208/plomada-sketchup-mcp/releases/tag/v0.3.0
-[0.2.0]: https://github.com/Mats2208/plomada-sketchup-mcp/releases/tag/v0.2.0
-[0.1.1]: https://github.com/Mats2208/plomada-sketchup-mcp/releases/tag/v0.1.1
-[0.1.0]: https://github.com/Mats2208/plomada-sketchup-mcp/releases/tag/v0.1.0
+[0.8.0]: https://github.com/Mats2208/sketchup-mcp-plomada/releases/tag/v0.8.0
+[0.6.1]: https://github.com/Mats2208/sketchup-mcp-plomada/releases/tag/v0.6.1
+[0.6.0]: https://github.com/Mats2208/sketchup-mcp-plomada/releases/tag/v0.6.0
+[0.5.0]: https://github.com/Mats2208/sketchup-mcp-plomada/releases/tag/v0.5.0
+[0.4.0]: https://github.com/Mats2208/sketchup-mcp-plomada/releases/tag/v0.4.0
+[0.3.0]: https://github.com/Mats2208/sketchup-mcp-plomada/releases/tag/v0.3.0
+[0.2.0]: https://github.com/Mats2208/sketchup-mcp-plomada/releases/tag/v0.2.0
+[0.1.1]: https://github.com/Mats2208/sketchup-mcp-plomada/releases/tag/v0.1.1
+[0.1.0]: https://github.com/Mats2208/sketchup-mcp-plomada/releases/tag/v0.1.0

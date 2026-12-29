@@ -1,0 +1,12 @@
+{
+ "result": {"type": "Group", "id": 136408, "name": "Zócalo"},
+ "changes": {
+  "summary": "2 created",
+  "created": [
+   {"name": "Ejes", "tag": "Ejes", "box_mm": [[-130, -128, 0], [10130, 8128, 40]], "faces": 188, "groups_inside": 7, "id": 135490},
+   {"name": "Zócalo", "tag": "Layer0", "box_mm": [[-600, -1400, -150], [11400, 8600, 0]], "faces": 23, "solid": true, "id": 136408}],
+  "box_mm": [[-600, -1400, -150], [11400, 8600, 40]],
+  "checked_ms": 1.7},
+ "undo": {"label": "Plomada: 01_ejes", "steps": 1},
+ "ran_ms": 12.6
+}

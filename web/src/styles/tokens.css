@@ -1,0 +1,26 @@
+:root {
+  --paper: #F8F9FA; --paper-alt: #EFF1F4; --paper-raised: #FFFFFF;
+  --ink: #121518; --ink-muted: #464C54; --ink-soft: #596069;
+  --rule: #D8DDE3; --rule-strong: #B6BFC9;
+  --accent: #B8502A; --accent-hover: #973D1D; --accent-tint: #F7E8E2;
+  --cad: #1F3A4D; --cad-tint: #E5EDF2;
+  --ok: #245439; --err: #9E2B25; --err-tint: #F7E4E2;
+
+  --serif: 'Instrument Serif', Georgia, serif;
+  --sans: 'IBM Plex Sans', Arial, sans-serif;
+  --mono: 'JetBrains Mono', Consolas, monospace;
+
+  --t-xs: .8125rem; --t-s: .9375rem; --t-m: 1.0625rem; --t-l: 1.25rem;
+  --t-h3: 1.625rem; --t-h2: clamp(2rem, 3.4vw, 3rem); --t-h1: clamp(2.6rem, 5vw, 4.5rem);
+
+  --ancho: 1360px; --margen: clamp(1.25rem, 4vw, 3.5rem);
+  --cabecera: 68px;
+  --salida: cubic-bezier(.16, 1, .3, 1);
+
+  /* resaltado de código (Shiki, tema css-variables) */
+  --astro-code-foreground: var(--ink); --astro-code-background: transparent;
+  --astro-code-token-comment: var(--ink-soft); --astro-code-token-keyword: var(--cad);
+  --astro-code-token-constant: #1D5A80; --astro-code-token-string: var(--accent-hover);
+  --astro-code-token-string-expression: var(--accent-hover); --astro-code-token-function: var(--ink);
+  --astro-code-token-parameter: var(--ink); --astro-code-token-punctuation: var(--ink-muted); --astro-code-token-link: var(--cad);
+}

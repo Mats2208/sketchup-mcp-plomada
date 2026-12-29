@@ -1,0 +1,15 @@
+{
+ "result": [[-2000, -2600, 1.0], [12600, 9200, 1.25], [-2050, 9300, 1.35]],
+ "changes": {
+  "summary": "5 created",
+  "created": [
+   {"name": "Escalón", "tag": "Layer0", "box_mm": [[-950, -1750, -300], [11750, 8950, -150]], "faces": 24, "solid": true, "id": 155916},
+   {"name": "Tablero", "tag": "Layer0", "box_mm": [[-3200, -4200, -560], [14200, 10400, -300]], "faces": 6, "solid": true, "id": 156052},
+   {"name": "Árbol 1", "tag": "Layer0", "box_mm": [[-3149.5, -3744.6, -300], [-850.5, -1455.4, 5000]], "faces": 302, "groups_inside": 10, "id": 156080},
+   {"name": "Árbol 2", "tag": "Layer0", "box_mm": [[11163.1, 7768, -300], [14036.9, 10632, 6250]], "faces": 332, "groups_inside": 10, "id": 157814},
+   {"name": "Árbol 3", "tag": "Layer0", "box_mm": [[-3601.8, 7748.2, -300], [-498.2, 10851.8, 6750]], "faces": 344, "groups_inside": 10, "id": 159728}],
+  "box_mm": [[-3601.8, -4200, -560], [14200, 10851.8, 6750]],
+  "checked_ms": 14.7},
+ "undo": {"label": "Plomada: 05_sitio", "steps": 1},
+ "ran_ms": 133.3
+}
